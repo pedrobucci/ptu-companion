@@ -1,9 +1,9 @@
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG TAURI_CLI_VERSION=2.11.4
+ARG TAURI_CLI_VERSION=2.12.0
 ARG ANDROID_CMDLINE_TOOLS_VERSION=15859902
-ARG ANDROID_API=36
+ARG ANDROID_API=37.0
 ARG ANDROID_BUILD_TOOLS=36.0.0
 ARG ANDROID_NDK_VERSION=28.2.13676358
 
@@ -65,8 +65,10 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /tmp/android-tools \
 # Instala um conjunto moderno e compatível com Google Play. Se o Gradle pedir
 # outro pacote de SDK, ele poderá baixá-lo automaticamente porque as licenças
 # já foram aceitas.
+# Tauri e os plugins de diálogo/arquivos ainda compilam contra a plataforma 36.
 RUN sdkmanager \
       "platform-tools" \
+      "platforms;android-36" \
       "platforms;android-${ANDROID_API}" \
       "build-tools;${ANDROID_BUILD_TOOLS}" \
       "ndk;${ANDROID_NDK_VERSION}"

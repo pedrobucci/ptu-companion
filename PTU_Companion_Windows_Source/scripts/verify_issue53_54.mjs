@@ -30,7 +30,10 @@ try{
   }
   for(const path of ['../static-preview/app.js','../../PTU_Companion_Android_Tauri/www/app.js']){
     const source=readFileSync(new URL(path,import.meta.url),'utf8');
-    assert.match(source,/<details class="section-card creature-selector-accordion"><summary/,'accordion is closed by default');
+    const accordion=path.includes('Android')
+      ? /<details class="section-card creature-selector-accordion" \${filtering\?'open':''\}><summary/
+      : /<details class="section-card creature-selector-accordion"><summary/;
+    assert.match(source,accordion,'accordion is closed by default');
     assert.match(source,/selectPokemon\('\$\{p.id\}'\);focusCreaturePortrait\(\)/,'selection routes through persistent handler');
     const fn=source.match(/function focusCreaturePortrait\(\)\{[^\n]+/)[0];
     const calls=[];

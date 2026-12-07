@@ -1,4 +1,4 @@
-import {resolveTrainerModel,evaluateTrainerDefinitionPrerequisite,trainerDefinitionRepeatability,trainerDefinitionSelectionConflict,STAT_KEYS} from './trainer-engine.mjs';
+import {resolveTrainerModel,evaluateTrainerDefinitionPrerequisite,trainerDefinitionRepeatability,trainerDefinitionSelectionConflict,hexManiacStudyMoveIds,validHexManiacStudyMoves,STAT_KEYS} from './trainer-engine.mjs';
 
 const MILESTONE_OPTIONS={
   5:[
@@ -110,9 +110,9 @@ function candidateRows({kind,trainer,draft,rulesetId,getDefinition,listDefinitio
     const def=definitionMap?.get(row.id)||getDefinition({rulesetId,kind,id:row.id}); if(!def)return null;
     if(filter==='general_feature'&&!isGeneralFeature(def))return null;
     if(filter==='skill_edge'&&!isSkillEdge(def))return null;
-    const prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer:resolved,rulesetId,getDefinition,gmOverride});
-    const selectionConflict=kind==='edges'?trainerDefinitionSelectionConflict(def,records):{blocked:false,reasons:[],conflicts:[]};
     const duplicate=duplicateStatus(def,records);
+    const prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer:resolved,rulesetId,getDefinition,gmOverride,rank:duplicate.nextRank});
+    const selectionConflict=kind==='edges'?trainerDefinitionSelectionConflict(def,records):{blocked:false,reasons:[],conflicts:[]};
     let classBlocked=false;
     if(kind==='features'&&isClassFeatureDefinition(def)&&classCount>=4&&!records.some(r=>slug(r.id)===slug(def.id))) classBlocked=true;
     const valid=gmOverride?true:(!duplicate.exhausted&&!classBlocked&&prereq.valid!==false&&!selectionConflict.blocked);
@@ -147,9 +147,19 @@ function previewTrainerProgression({trainer,draft={},rulesetId,getDefinition,lis
   const resolvedTrainer=resolveTrainerModel({trainer:projected,rulesetId,getDefinition,getDamageBase,statusRulesSource});
   const checkSelections=(kind,list,filter='normal')=>{
     const records=kind==='features'?projected.details.features:projected.details.edges;
+    const studies=(trainer.details?.features||[]).filter(record=>record.id==='hex-maniac-studies');
+    const studiedMoves=studies.flatMap(record=>hexManiacStudyMoveIds(record.selections?.moves));
+    let studyRank=studies.length;
     for(const choice of list||[]){
       const def=getDefinition({rulesetId,kind,id:choice.id}); if(!def){errors.push(`Selected ${kind==='features'?'Feature':'Edge'} ${choice.id} is not in the active Ruleset.`);continue;}
-      const prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer,rulesetId,getDefinition,gmOverride});
+      let rank=choice.rank;
+      if(def.raw?.hex_maniac_moves){
+        rank=++studyRank;
+        if(Number(choice.rank||1)!==rank||rank>3||!validHexManiacStudyMoves(def,rank,choice.selections?.moves,studiedMoves)){
+          errors.push('Choose two different, eligible Moves for each rank of Hex Maniac Studies.');
+        }else studiedMoves.push(...hexManiacStudyMoveIds(choice.selections.moves));
+      }
+      const prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer,rulesetId,getDefinition,gmOverride,rank});
       if(prereq.valid===false&&!gmOverride)errors.push(`${def.name}: ${prereq.reasons.join(' ')}`);
       if(prereq.valid==null&&!choice.manualConfirm&&!gmOverride)errors.push(`${def.name}: prerequisite requires manual confirmation.`);
       const dup=duplicateStatus(def,records.filter(r=>!(r.addedAtLevel===nextLevel&&slug(r.id)===slug(def.id))));
@@ -236,13 +246,19 @@ function previewTrainerXpPurchase({trainer,kind,id,selections={},manualConfirm=f
       if(classBlocked&&!gmOverride)errors.push('Trainer already has the maximum of four Classes.');
     }
     const resolvedTrainer=resolveTrainerModel({trainer:projected,rulesetId,getDefinition,getDamageBase,statusRulesSource});
-    prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer,rulesetId,getDefinition,gmOverride});
+    prereq=evaluateTrainerDefinitionPrerequisite(def,{trainer:projected,resolvedTrainer,rulesetId,getDefinition,gmOverride,rank:duplicate.nextRank});
     if(prereq.valid===false&&!gmOverride)errors.push(`${def.name}: ${(prereq.reasons||[]).join(' ')||'Prerequisites are not satisfied.'}`);
     if(normalizedKind==='edges')selectionConflict=trainerDefinitionSelectionConflict(def,records);
     if(selectionConflict.blocked&&!gmOverride)errors.push(`${def.name}: ${selectionConflict.reasons.join(' ')}`);
     if(prereq.valid==null&&!manualConfirm&&!gmOverride)errors.push(`${def.name}: prerequisite requires manual confirmation.`);
     const same=records.filter(r=>slug(r.id||r.name)===slug(def.id||def.name));
     const rep=trainerDefinitionRepeatability(def);
+    if(def.raw?.hex_maniac_moves){
+      const studiedMoves=same.flatMap(record=>hexManiacStudyMoveIds(record.selections?.moves));
+      if(duplicate.exhausted||!validHexManiacStudyMoves(def,duplicate.nextRank,selections?.moves,studiedMoves)){
+        errors.push('Choose two different, eligible Moves for this rank of Hex Maniac Studies.');
+      }
+    }
     if(rep.kind==='distinct_type'&&selections?.type&&same.some(r=>slug(r.selections?.type)===slug(selections.type))&&!gmOverride)errors.push(`${def.name} must choose a different Type for each instance.`);
     if(slug(def.id)==='skill-enhancement'&&Array.isArray(selections?.skills)){
       const used=new Set(same.flatMap(r=>r.selections?.skills||[])); const repeated=selections.skills.find(x=>used.has(x));

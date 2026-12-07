@@ -286,6 +286,20 @@ function fallbackDirectGrants(model,source,ctx){
   }
 }
 
+export function hexManiacStudyMoveIds(moves){
+  return Array.isArray(moves)?moves.map(move=>slug(move?.id||move?.name||move)):[];
+}
+
+export function hexManiacStudyOptions(definition,rank,knownMoves=[]){
+  return (definition?.raw?.hex_maniac_moves||[]).filter(move=>move.rank<=rank&&!knownMoves.includes(move.id));
+}
+
+export function validHexManiacStudyMoves(definition,rank,moves,knownMoves=[]){
+  const options=hexManiacStudyOptions(definition,rank,knownMoves);
+  const ids=hexManiacStudyMoveIds(moves);
+  return ids.length===2&&new Set(ids).size===2&&ids.every(id=>options.some(move=>move.id===id));
+}
+
 function applyKnownSemantics(model,source,ctx){
   const id=slug(source.id||source.name); const sel=source.selections||{};
   if(id==='scholar'){
@@ -308,6 +322,17 @@ function applyKnownSemantics(model,source,ctx){
     const moves=Array.isArray(sel.moves)?sel.moves:[];
     if(moves.length>=2)for(const move of moves.slice(0,2))grantEntity(model,{entityKind:'move',entityId:move?.id||move,entityName:move?.name||move,source,automatic:true,...ctx,metadata:{selected:true}});
     else model.unresolvedChoices.push({source:slimSource(source),type:'moves',count:2,message:`${source.name} requires two selected Athlete Moves for this rank.`});
+  }else if(id==='hex-maniac-studies'&&source.definition?.raw?.hex_maniac_moves){
+    const selected=hexManiacStudyMoveIds(sel.moves);
+    const known=[...model._moveMap.values()].filter(move=>move.sources.some(entry=>entry.id===id&&entry.kind==='feature')).map(move=>move.id);
+    if(validHexManiacStudyMoves(source.definition,source.rank,selected,known)){
+      for(const move of selected){
+        const ruleNote=move==='curse'?source.definition.raw.hex_maniac_curse_note:null;
+        grantEntity(model,{entityKind:'move',entityId:move,source,automatic:true,...ctx,metadata:{selected:true,ruleNote}});
+      }
+    }else{
+      model.unresolvedChoices.push({source:{...slimSource(source),recordIndex:source.recordIndex},type:'moves',count:2,message:'Choose two eligible Moves for Hex Maniac Studies Rank '+source.rank+'.'});
+    }
   }else if(id==='energetic'){
     if(source.rank>=1){
       for(const move of [['eerie-impulse','Eerie Impulse'],['lock-on','Lock-On']])grantEntity(model,{entityKind:'move',entityId:move[0],entityName:move[1],source,automatic:true,...ctx,metadata:{campaignHomebrew:true,rank:1}});
@@ -758,7 +783,7 @@ function resolveTrainerModel({trainer,rulesetId,getDefinition,getDamageBase,stat
   model.struggleAttack=resolveStruggleAttack(model,t,getDamageBase);
   model.moves=[...model._moveMap.values()].map(move=>{const unavailable=move.sources.length&&move.sources.every(s=>s.metadata?.unavailableReason);return {...move,unavailableReason:unavailable?move.sources[0].metadata.unavailableReason:null,resolvedDamage:unavailable?null:resolveMoveDamageForTrainer(model,move,t,getDamageBase)};}).sort((a,b)=>a.name.localeCompare(b.name));
   model.stabTypes=[...model.stabTypes];
-  model.sourceSummary=sources.map(s=>({kind:s.kind,id:s.id,name:s.name,recordIndex:s.recordIndex,sourceId:s.definition?.sourceId||null,tags:s.tags,selections:s.selections,bound:s.bound,boundTargetIds:s.boundTargetIds,binding:s.binding,automation:s.definition?.semanticAutomation||null,rankedLimit:rankedLimit(s.tags)}));
+  model.sourceSummary=sources.map(s=>({kind:s.kind,id:s.id,name:s.name,recordIndex:s.recordIndex,sourceId:s.definition?.sourceId||null,effect:s.effect,tags:s.tags,selections:s.selections,bound:s.bound,boundTargetIds:s.boundTargetIds,binding:s.binding,automation:s.definition?.semanticAutomation||null,rankedLimit:rankedLimit(s.tags)}));
   delete model.sourceSummaryRaw;
   delete model._moveMap;
   return model;
@@ -897,8 +922,10 @@ function evaluateTrainerPrerequisiteAst(ast,{trainer={},resolvedTrainer=null,rul
 
 function evaluateTrainerDefinitionPrerequisite(definition,context={}){
   const semantics=definition?.prerequisiteSemantics||definition?.raw?.prerequisite_semantics||null;
-  if(!semantics?.ast)return {valid:null,reasons:[definition?.prerequisites||'Prerequisite semantics unavailable.'],manual:true};
-  const evaluated=evaluateTrainerPrerequisiteAst(semantics.ast,context);
+  const ranked=definition?.raw?.hex_maniac_moves?semantics?.rank_asts?.find(entry=>entry.rank===context.rank)?.ast:null;
+  const ast=ranked||semantics?.ast;
+  if(!ast)return {valid:null,reasons:[definition?.prerequisites||'Prerequisite semantics unavailable.'],manual:true};
+  const evaluated=evaluateTrainerPrerequisiteAst(ast,context);
   return {...evaluated,status:semantics.status||null,raw:definition?.prerequisites||definition?.raw?.prerequisites_text||''};
 }
 

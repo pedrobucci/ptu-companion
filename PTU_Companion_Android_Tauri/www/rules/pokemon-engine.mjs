@@ -60,6 +60,17 @@ export function applyNature(baseStats, natureName){
   return {nature,stats:out};
 }
 
+export function heavyMetalEffect(abilities=[]){
+  const definition=abilities.map(ability=>ability?.definition??ability).find(ability=>
+    ability?.id==='heavy-metal' && ['core','feb2016'].includes(ability.sourceId));
+  return definition?{weightClassBonus:2,baseStats:definition.sourceId==='feb2016'?{defense:2,speed:-2}:{}}:null;
+}
+
+export function applyHeavyMetalBase(base,effect){
+  if(!effect?.baseStats.defense) return base;
+  return {...base,defense:base.defense+effect.baseStats.defense,speed:Math.max(1,base.speed+effect.baseStats.speed)};
+}
+
 export const HP_IGNORES_BASE_RELATIONS = true;
 
 export function normalizeRelationExemptStats(exemptStats=[]){
@@ -125,13 +136,28 @@ export function levelAbilitySlots(level){
 }
 
 export function eligibleAbilities(abilitySlots=[]){
-  return (Array.isArray(abilitySlots)?abilitySlots:[]).map(a=>({
-    id:a.ability_id || String(a.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''),
-    name:a.name || a.ability_id || 'Unknown Ability',
-    category:String(a.slot_category||'').toLowerCase() || (/high/i.test(a.slot||'')?'high':/adv/i.test(a.slot||'')?'advanced':'basic'),
-    sourceSlot:a.slot || null,
-    sourceIndex:a.slot_index ?? null
-  })).filter(a=>a.name);
+  return (Array.isArray(abilitySlots)?abilitySlots:[]).flatMap(slot=>{
+    const choices=Array.isArray(slot.choice_options)?slot.choice_options.filter(option=>option?.ability_id && option?.name):[];
+    return (choices.length?choices:[slot]).map(ability=>({
+      id:ability.ability_id || String(ability.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''),
+      name:ability.name || ability.ability_id || 'Unknown Ability',
+      category:String(slot.slot_category||'').toLowerCase() || (/high/i.test(slot.slot||'')?'high':/adv/i.test(slot.slot||'')?'advanced':'basic'),
+      sourceSlot:slot.slot || null,
+      sourceIndex:slot.slot_index ?? null,
+      ...(choices.length?{choiceGroup:slot.ability_id,choiceLabel:slot.name}:{})
+    }));
+  });
+}
+
+export function nativeAbilityChoiceError(selected,options){
+  const used=new Set();
+  for(const [index,name] of selected.entries()){
+    const option=options[index]?.options.find(candidate=>candidate.name===name);
+    if(!option?.choiceGroup) continue;
+    if(used.has(option.choiceGroup)) return `Choose only one of ${option.choiceLabel}.`;
+    used.add(option.choiceGroup);
+  }
+  return null;
 }
 
 function numericMoveLevel(value){
@@ -319,7 +345,7 @@ export function buildPokemonPreview({species,level=1,nature='Hardy',allocations=
   level=fixed?.level??Math.max(1,Math.min(100,int(level,1)));
   const base=normalizeBaseStats(species.baseStats||species.base_stats||{});
   if(STAT_KEYS.some(k=>!Number.isFinite(base[k]))) throw Object.assign(new Error('Species Base Stats are incomplete'),{status:400});
-  const natureResult=fixed?{nature:{name:fixed.nature,neutral:true},stats:base}:applyNature(base,nature);
+  const natureResult=fixed?{nature:{name:fixed.nature,neutral:true},stats:base}:applyNature(applyHeavyMetalBase(base,heavyMetalEffect(moveLimitAbilities)),nature);
   const alloc=normalizeAllocations(fixed?{}:allocations);
   const budget=fixed?0:level+10;
   const spent=STAT_KEYS.reduce((sum,k)=>sum+alloc[k],0);
@@ -333,7 +359,7 @@ export function buildPokemonPreview({species,level=1,nature='Hardy',allocations=
     ...slot,
     options:nativeAbilities.filter(a=>slot.allowedCategories.includes(a.category))
   }));
-  const selectedAbilityNames=fixed?nativeAbilities.map(a=>a.name):(Array.isArray(selectedAbilities)?selectedAbilities:[]).map(String).filter(Boolean);
+  const selectedAbilityNames=fixed?nativeAbilities.map(a=>a.name):(Array.isArray(selectedAbilities)?selectedAbilities:[]).map(value=>String(value??''));
   const abilityErrors=[];
   if(!fixed&&selectedAbilityNames.length>abilitySlots.length) abilityErrors.push(`Level ${level} grants ${abilitySlots.length} Ability slot${abilitySlots.length===1?'':'s'} through normal progression.`);
   for(let i=0;i<abilitySlots.length;i++){
@@ -341,6 +367,8 @@ export function buildPokemonPreview({species,level=1,nature='Hardy',allocations=
     if(!selection){ abilityErrors.push(`Choose ${abilitySlots[i].label}.`); continue; }
     if(!abilitySlots[i].options.some(a=>a.name===selection)) abilityErrors.push(`${selection} is not valid for ${abilitySlots[i].label}.`);
   }
+  const choiceError=nativeAbilityChoiceError(selectedAbilityNames,abilitySlots);
+  if(choiceError) abilityErrors.push(choiceError);
 
   const moveLimit=resolvePokemonMoveLimit({base:6,modifier:fixed?0:moveLimitModifier,abilities:moveLimitAbilities});
   const currentMoves=eligibleNaturalMoves(species.levelUpMoves||species.level_up_moves||[],level).map(m=>({...m,sourceKind:'current_species',sourceSpeciesId:species.id||null,sourceSpeciesName:species.name||species.display_name||null}));
@@ -471,9 +499,10 @@ function chooseMappedEvolutionAbilities(fromSpecies,toSpecies,currentSelected=[]
   for(let i=0;i<slots.length;i++){
     const currentName=currentSelected[i];
     const current=fromNative.find(a=>a.name===currentName);
-    let mapped=current?.sourceSlot?toNative.find(a=>a.sourceSlot===current.sourceSlot):null;
+    let mapped=current?.sourceSlot?toNative.find(a=>a.sourceSlot===current.sourceSlot && a.name===currentName):null;
+    if(!mapped && current?.sourceSlot) mapped=toNative.find(a=>a.sourceSlot===current.sourceSlot && !a.choiceGroup);
     if(!mapped && current?.sourceIndex!=null) mapped=toNative.find(a=>a.sourceIndex===current.sourceIndex && a.category===current.category);
-    if(!mapped) mapped=toNative.find(a=>slots[i].allowedCategories.includes(a.category) && !selected.includes(a.name));
+    if(!mapped) mapped=toNative.find(a=>slots[i].allowedCategories.includes(a.category) && !a.choiceGroup && !selected.includes(a.name));
     selected.push(mapped?.name||'');
   }
   return selected;
@@ -481,7 +510,7 @@ function chooseMappedEvolutionAbilities(fromSpecies,toSpecies,currentSelected=[]
 
 export function buildPokemonProgressionPreview({
   pokemon,species,experienceTable=[],expGain=0,targetLevel=null,newStatAllocations={},selectedAbilities=null,selectedMoves=null,
-  evolutionTarget=null,evolutionEdge=null,evolutionAllocations={},manualEvolutionCondition=false,gmOverride=false,baseRelationExemptStats=null,moveLimitAbilities=[]
+  evolutionTarget=null,evolutionEdge=null,evolutionAllocations={},manualEvolutionCondition=false,gmOverride=false,baseRelationExemptStats=null,moveLimitAbilities=[],heavyMetalDefinition=null
 }={}){
   if(!pokemon||!species) throw Object.assign(new Error('Pokémon and current Species are required'),{status:400});
   if(species.raw?.fixed_build) throw Object.assign(new Error('Pokébots have a fixed level and cannot gain experience.'),{status:400});
@@ -517,7 +546,15 @@ export function buildPokemonProgressionPreview({
   const nature=details.nature||'Hardy';
   const targetSpecies=evolutionTarget||species;
   const evolved=!!evolutionTarget && String(evolutionTarget.id)!==String(species.id);
-  const base=normalizeBaseStats(targetSpecies.baseStats||{}); const natureAdjusted=applyNature(base,nature).stats;
+  const nativeAbilities=eligibleAbilities(targetSpecies.abilities||[]); const abilitySlots=levelAbilitySlots(resolvedTargetLevel).map(slot=>({...slot,options:nativeAbilities.filter(a=>slot.allowedCategories.includes(a.category))}));
+  let chosenAbilities=Array.isArray(selectedAbilities)?selectedAbilities.map(value=>String(value??'')):null;
+  if(!chosenAbilities) chosenAbilities=evolved?chooseMappedEvolutionAbilities(species,targetSpecies,details.abilities||[],resolvedTargetLevel):[...(details.abilities||[])];
+  while(chosenAbilities.length<abilitySlots.length) chosenAbilities.push('');
+  chosenAbilities=chosenAbilities.slice(0,abilitySlots.length);
+  const hasHeavyMetal=normalizedAbilityNames([...chosenAbilities,...(details.grantedAbilities||[])]).has('heavy metal');
+  const base=normalizeBaseStats(targetSpecies.baseStats||{});
+  const effectiveBase=applyHeavyMetalBase(base,hasHeavyMetal?heavyMetalEffect([heavyMetalDefinition]):null);
+  const natureAdjusted=applyNature(effectiveBase,nature).stats;
   const oldAlloc=normalizeAllocations(details.statAllocations||{}); const delta=normalizeAllocations(newStatAllocations||{});
   const evoAlloc=normalizeAllocations(evolutionAllocations||{});
   const allocation=evolved?evoAlloc:Object.fromEntries(STAT_KEYS.map(k=>[k,oldAlloc[k]+delta[k]]));
@@ -529,16 +566,13 @@ export function buildPokemonProgressionPreview({
   const relationViolations=validateBaseRelations(natureAdjusted,finalStats,{exemptStats:relationExemptStats});
   const maxHp=resolvedTargetLevel+(finalStats.hp*3)+10;
 
-  const nativeAbilities=eligibleAbilities(targetSpecies.abilities||[]); const abilitySlots=levelAbilitySlots(resolvedTargetLevel).map(slot=>({...slot,options:nativeAbilities.filter(a=>slot.allowedCategories.includes(a.category))}));
-  let chosenAbilities=Array.isArray(selectedAbilities)?selectedAbilities.filter(Boolean):null;
-  if(!chosenAbilities) chosenAbilities=evolved?chooseMappedEvolutionAbilities(species,targetSpecies,details.abilities||[],resolvedTargetLevel):[...(details.abilities||[])];
-  while(chosenAbilities.length<abilitySlots.length) chosenAbilities.push('');
-  chosenAbilities=chosenAbilities.slice(0,abilitySlots.length);
   const abilityErrors=[];
   for(let i=0;i<abilitySlots.length;i++){
     const name=chosenAbilities[i]; if(!name){ abilityErrors.push(`Choose ${abilitySlots[i].label}.`); continue; }
     if(!abilitySlots[i].options.some(a=>a.name===name)) abilityErrors.push(`${name} is not valid for ${abilitySlots[i].label} on ${targetSpecies.name}.`);
   }
+  const choiceError=nativeAbilityChoiceError(chosenAbilities,abilitySlots);
+  if(choiceError) abilityErrors.push(choiceError);
 
   const existingMoves=(details.moves||[]).map(normalizeExistingMoveRecord);
   const unlocked=newlyUnlockedMoves(species,currentLevel,resolvedTargetLevel);
@@ -578,7 +612,7 @@ export function buildPokemonProgressionPreview({
     abilitySlots,selectedAbilities:chosenAbilities,
     moveLimit,movePool,existingMoveKeys:existingMoves.map(m=>m.key),newMoveKeys:[...unlocked,...evoMoves].map(m=>slugMove(m.id||m.name||m.key)),selectedMoves:chosenMoveKeys,
     tutorPoints:{earned:tutorEarned,spent:previousTutorSpent,remaining:tutorRemaining,gained:tutorPointsGained},
-    suggestedEvolutionAllocations:evolved?autoBalancedAllocations({baseStats:targetSpecies.baseStats,nature,level:resolvedTargetLevel}):null,
+    suggestedEvolutionAllocations:evolved?autoBalancedAllocations({baseStats:effectiveBase,nature,level:resolvedTargetLevel}):null,
     valid:errors.length===0 || (!!gmOverride && errors.every(e=>relationViolations.some(v=>v.message===e) || /minimum Level|Confirm the evolution condition/.test(e))),errors
   };
 }
@@ -721,14 +755,14 @@ export function tutorRestrictionForMove({level=1,move=null,september2015Enabled=
 /* --------------------------------------------------------------------------
  * v1.1 — full Stat redistribution / correction helper
  * -------------------------------------------------------------------------- */
-export function buildPokemonRestatPreview({pokemon,species,allocations={},gmOverride=false,baseRelationExemptStats=null}={}){
+export function buildPokemonRestatPreview({pokemon,species,allocations={},gmOverride=false,baseRelationExemptStats=null,heavyMetal=null}={}){
   if(!pokemon||!species) throw Object.assign(new Error('Pokémon and Species are required'),{status:400});
   if(species.raw?.fixed_build) throw Object.assign(new Error('This Pokébot uses the stats from its sheet.'),{status:400});
   const details=pokemon.details||{};
   const level=Math.max(1,Math.min(100,int(pokemon.level,1)));
   const nature=details.nature||'Hardy';
   const base=normalizeBaseStats(species.baseStats||species.base_stats||details.baseStats||{});
-  const adjusted=applyNature(base,nature).stats;
+  const adjusted=applyNature(applyHeavyMetalBase(base,heavyMetal),nature).stats;
   const alloc=normalizeAllocations(allocations);
   const currentAllocation=normalizeAllocations(details.statAllocations||{});
   const recordedBudget=STAT_KEYS.reduce((s,k)=>s+currentAllocation[k],0);

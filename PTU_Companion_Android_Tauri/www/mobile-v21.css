@@ -1,0 +1,229 @@
+:root {
+  --mobile-background: #0d1423;
+  --mobile-surface: #172238;
+  --mobile-border: #2c3a50;
+  --mobile-ink: #f5f6fa;
+  --mobile-muted: #a9b7ce;
+  --mobile-primary: #70e4c0;
+  --mobile-on-primary: #102821;
+  --mobile-warning: #ffca75;
+  --mobile-danger: #ffc4cb;
+  --mobile-accent: #c2a5ff;
+}
+
+.android-build .topbar {
+  background: var(--mobile-surface);
+  color: var(--mobile-ink);
+  padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+}
+.android-build .top-actions > button {width:48px;min-height:48px}
+.android-build .trainer-mini {max-width:48px!important}
+.android-build .screen-content {
+  padding-bottom:max(calc(78px + var(--android-safe-bottom)), calc(var(--mobile-nav-height,0px) + 8px));
+  scroll-padding-bottom:var(--mobile-nav-height,0px);
+}
+.android-build .screen-content:has(.mobile-home) {background:var(--mobile-background)}
+.mobile-home {
+  width:min(100%, 760px);
+  margin-inline:auto;
+  padding:16px max(16px, env(safe-area-inset-right)) 16px max(16px, env(safe-area-inset-left));
+  display:grid;
+  gap:24px;
+  color:var(--mobile-ink);
+}
+.mobile-home-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mobile-home h1,.mobile-home h2,.mobile-home p {margin:0;overflow-wrap:anywhere}
+.mobile-home h1 {font-size:1.75rem}
+.mobile-home h2 {font-size:1.1875rem}
+.mobile-offline {color:var(--mobile-primary);border-radius:12px;background:#19352f;padding:6px 10px}
+.mobile-trainer-hero {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(64px,30%);
+  align-items:center;
+  gap:12px;
+  padding:16px;
+  border:1px solid var(--mobile-border);
+  border-radius:24px;
+  background:radial-gradient(ellipse at 95% 85%,#473563,transparent 64%),#202e47;
+}
+.mobile-trainer-hero h2 {font-size:clamp(1.5rem,5vw,2.125rem);line-height:1.15}
+.mobile-trainer-hero p {margin-block:4px 12px;color:var(--mobile-muted)}
+.mobile-trainer-portrait {
+  display:grid;place-items:center;overflow:hidden;aspect-ratio:1;
+  background:#302846;border:1px solid #695785;border-radius:20px;
+  color:var(--mobile-accent);font-size:clamp(1.5rem,6vw,3rem);font-weight:800;
+}
+.mobile-trainer-portrait img {width:100%;height:100%;object-fit:cover}
+.mobile-resource {min-width:0;margin-block:6px;color:var(--mobile-muted);font-size:.75rem;font-variant-numeric:tabular-nums}
+.mobile-resource .progress {height:5px;margin-block:4px;background:#0f1729;border-radius:12px}
+.mobile-resource .progress span {transition:width 160ms ease}
+.mobile-resource-yellow .progress span {background:var(--mobile-warning)}
+.mobile-resource-green .progress span {background:var(--mobile-primary)}
+.mobile-resource-blue .progress span {background:var(--mobile-accent)}
+.mobile-team-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,86px),1fr));gap:8px}
+.mobile-team-card,.mobile-module,.mobile-sheet-close {
+  background:var(--mobile-surface);
+  border:1px solid var(--mobile-border);
+  border-radius:16px;
+  color:var(--mobile-ink);
+  font:inherit;
+}
+.mobile-team-card {display:grid;align-content:start;gap:4px;min-width:0;padding:8px;text-align:left;overflow-wrap:anywhere}
+.mobile-team-card img {width:100%;height:clamp(48px,21vw,108px);object-fit:contain}
+.mobile-team-card small {color:var(--mobile-muted);font-size:.75rem}
+.mobile-home .mobile-more-grid,#mobile-sheet .mobile-more-grid {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:8px;
+}
+.mobile-module {min-height:48px;padding:8px 10px;display:flex;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere}
+.mobile-module[hidden] {display:none}
+.mobile-module span {color:var(--mobile-primary)}
+.mobile-primary,.mobile-link {
+  border:0;border-radius:12px;min-height:48px;padding:8px 12px;font:inherit;font-weight:750;
+}
+.mobile-primary {background:var(--mobile-primary);color:var(--mobile-on-primary)}
+.mobile-link {background:transparent;color:var(--mobile-primary)}
+.mobile-primary:active,.mobile-module:active,.mobile-team-card:active {transform:scale(.98)}
+.mobile-campaign > summary {cursor:pointer;min-height:48px;padding:12px;border-radius:12px;background:var(--mobile-surface)}
+.mobile-campaign > .dashboard-page {color:var(--ink);background:#f4f8fc;border-radius:16px;margin-top:8px}
+
+.android-build .mobile-bottom-nav {
+  display:flex;flex-wrap:wrap;
+  height:auto;min-height:calc(60px + var(--android-safe-bottom));
+  background:var(--mobile-surface);border-color:var(--mobile-border);backdrop-filter:none;
+  padding-inline:max(4px,env(safe-area-inset-left)) max(4px,env(safe-area-inset-right));
+}
+.android-build .mobile-bottom-nav button {
+  flex:1 0 min(100%,max(calc(100% / var(--mobile-nav-columns, 5)),3.875rem));
+  color:var(--mobile-muted);
+}
+.android-build .mobile-bottom-nav button.active {background:#234843;color:var(--mobile-primary)}
+.android-build .mobile-bottom-nav small {font-size:.75rem;white-space:normal;overflow-wrap:anywhere}
+.mobile-home :focus-visible,.mobile-bottom-nav :focus-visible,#mobile-sheet :focus-visible {
+  outline:2px solid var(--mobile-warning);outline-offset:2px
+}
+
+#mobile-sheet {
+  inset:auto 0 0;margin:0 auto;width:min(100%,520px);max-width:none;
+  max-height:calc(100dvh - var(--android-safe-top,0px) - 8px);overflow:auto;overscroll-behavior:contain;
+  padding:16px max(16px,env(safe-area-inset-right)) calc(16px + var(--android-safe-bottom,0px)) max(16px,env(safe-area-inset-left));
+  color:var(--mobile-ink);background:var(--mobile-background);color-scheme:dark;
+  border:1px solid var(--mobile-border);border-radius:24px 24px 0 0;
+}
+#mobile-sheet[open] {display:grid;gap:12px;animation:mobile-sheet-in 160ms ease-out}
+#mobile-sheet::backdrop {background:#070c18b8}
+#mobile-sheet header,.mobile-sheet-actions {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+#mobile-sheet h2,#mobile-sheet p {margin:0}
+#mobile-sheet h2 {font-size:1.1875rem}
+.mobile-sheet-close {width:48px;min-height:48px;font-size:1.4rem}
+.mobile-search,.mobile-shortcut-form,.mobile-shortcut-form label {display:grid;gap:8px}
+.mobile-search input,.mobile-shortcut-form select {
+  width:100%;min-height:48px;border:1px solid var(--mobile-border);border-radius:12px;
+  background:var(--mobile-surface);color:var(--mobile-ink);font:inherit;padding:8px
+}
+.mobile-shortcut-form .mobile-motion-option {display:flex;min-height:48px;align-items:center}
+.mobile-motion-option input {width:22px;height:22px;accent-color:var(--mobile-primary)}
+.mobile-shortcut-error {color:var(--mobile-danger)}
+@keyframes mobile-sheet-in {from{opacity:0;transform:translateY(12px)}}
+@media (prefers-reduced-motion: reduce) {
+  #mobile-sheet[open] {animation:none}
+  .mobile-resource .progress span {transition:none}
+}
+.mobile-reduce-motion #mobile-sheet[open] {animation:none}
+.mobile-reduce-motion .mobile-resource .progress span {transition:none}
+
+/* Character screens retain their existing sheet controls and their own scrollable tabs. */
+.android-build .screen-content:has(.trainer-page, .creature-page, .mobile-rosters-page) {
+  background:var(--mobile-background);
+}
+.android-build :is(.trainer-page,.creature-page,.mobile-rosters-page) .page-heading {
+  background:var(--mobile-surface);
+  border-color:var(--mobile-border);
+  color:var(--mobile-ink);
+}
+.android-build :is(.trainer-page,.creature-page,.mobile-rosters-page) .page-heading h1 {
+  color:var(--mobile-ink);
+}
+.android-build :is(.trainer-page,.creature-page,.mobile-rosters-page) .page-heading p {
+  color:var(--mobile-muted);
+}
+.android-build .trainer-page .mobile-trainer-hero {color:var(--mobile-ink);margin-block-end:12px}
+.android-build .trainer-page .mobile-trainer-portrait {width:100%;max-width:156px;justify-self:end}
+.android-build :is(.trainer-tabs,.creature-tabs) {
+  background:var(--mobile-surface);
+  border:1px solid var(--mobile-border);
+  border-radius:16px;
+  padding:4px;
+}
+.android-build :is(.trainer-tabs,.creature-tabs) button {
+  background:transparent;color:var(--mobile-muted);min-height:48px;border-color:transparent;
+}
+.android-build :is(.trainer-tabs,.creature-tabs) button.active {
+  background:#234843;color:var(--mobile-primary);
+}
+.android-build .creature-page .creature-header {
+  background:radial-gradient(ellipse at 90% 80%,#343552,transparent 68%),var(--mobile-surface);
+  border-color:var(--mobile-border);
+  color:var(--mobile-ink);
+}
+.android-build .creature-page .creature-header h1 {color:var(--mobile-ink)}
+.android-build .creature-page .creature-header :is(p,small) {color:var(--mobile-muted)}
+.android-build .creature-page .creature-header>img {
+  background:#203048;
+  border-color:#526480;
+  object-fit:contain;
+}
+.android-build .mobile-rosters-page .roster-selector button {
+  min-height:48px;background:var(--mobile-surface);border-color:var(--mobile-border);color:var(--mobile-ink);
+}
+.android-build .mobile-rosters-page .roster-selector button.active {background:#234843;color:var(--mobile-primary)}
+.android-build .mobile-rosters-page .roster-grid .creature-card {
+  background:var(--mobile-surface);
+  border:1px solid var(--mobile-border);
+  color:var(--mobile-ink);
+  min-height:48px;
+}
+.android-build .mobile-rosters-page .roster-grid .creature-card[aria-pressed=true] {border-color:var(--mobile-primary)}
+.android-build .mobile-rosters-page .roster-grid .creature-card-meta>span {color:var(--mobile-muted)}
+.mobile-pokemon-vitals {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.mobile-pokemon-vitals small {color:var(--mobile-muted);font-size:.75rem}
+.mobile-pokemon-vitals .mobile-condition {color:var(--mobile-warning)}
+.android-build :is(.trainer-tabs,.creature-tabs,.roster-grid,.roster-selector) :focus-visible {
+  outline:2px solid var(--mobile-warning);
+  outline-offset:-2px;
+}
+
+.mobile-lan-panel {display:grid;gap:12px;padding:16px;border:1px solid var(--mobile-border);border-radius:16px;background:var(--mobile-surface)}
+.mobile-lan-panel textarea {width:100%;padding:12px;border-radius:8px;border:1px solid var(--mobile-border);background:var(--mobile-background);color:var(--mobile-ink);font:inherit;resize:vertical}
+.mobile-lan-panel [aria-current] {color:var(--mobile-primary);font-weight:700}
+.mobile-lan-error {color:var(--mobile-danger)}
+.mobile-lan-move { display: grid; gap: .5rem; margin-block: .75rem; }
+
+.mobile-lan-move :is(input:not([type=checkbox]),select) {
+  width:100%;min-width:0;min-height:48px;padding:8px;border:1px solid var(--mobile-border);
+  border-radius:8px;background:var(--mobile-background);color:var(--mobile-ink);font:inherit;
+}
+.mobile-lan-move :focus-visible {outline:2px solid var(--mobile-warning);outline-offset:2px}
+.mobile-lan-weapon-option:not([hidden]) {display:flex;align-items:center;gap:10px;min-height:48px}
+#lan-attack-weapon {width:20px;min-height:20px;margin:0;accent-color:var(--mobile-primary)}
+
+.mobile-lan-layout, .mobile-lan-board, .mobile-lan-turn { display:grid; gap:12px; min-width:0; align-content:start; }
+.mobile-lan-map-frame {position:relative;min-width:0}
+#lan-map { display:block; width:100%; height:clamp(220px, 40dvh, 420px); border-radius:12px; background:#0d1423; touch-action:none; }
+#lan-map-effect {position:absolute;inset:0;width:100%;height:100%;border-radius:12px;pointer-events:none}
+#lan-map-tools { display:flex; flex-wrap:wrap; gap:8px; }
+#lan-map-tools button, .mobile-lan-coordinates input { min-width:48px; min-height:48px; }
+.mobile-lan-turn summary { min-height:48px; align-content:center; cursor:pointer; }
+.mobile-lan-turn :is(p,ul,ol) { margin:0; }
+.mobile-lan-coordinates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.mobile-lan-coordinates input { width:100%; }
+@media (orientation:landscape) and (min-width:600px) {
+  .mobile-lan-layout:has(.mobile-lan-board) { grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
+}
+
+.mobile-lan-share-sheet summary { cursor:pointer; min-height:48px; align-content:center; font-weight:700; }
+.mobile-lan-share-sheet ul { columns:2 150px; padding-inline-start:1.4rem; }
+.mobile-lan-share-sheet li { break-inside:avoid; margin-block:.2rem; }
+.mobile-lan-share-field { min-inline-size:0; padding:10px; border:1px solid var(--mobile-border); border-radius:8px; overflow-wrap:anywhere; }
+.mobile-lan-share-field legend { font-weight:700; }
+.mobile-lan-share-field label { display:flex; align-items:center; gap:8px; min-block-size:44px; }
+.mobile-lan-share-field input { flex:none; }

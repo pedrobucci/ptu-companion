@@ -1,0 +1,7 @@
+{
+  "identifier": "tactical-lan-scan",
+  "description": "Open the native QR reader from the LAN pairing form",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["ptu-tactical-lan:allow-scan-invitation"]
+}

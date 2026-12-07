@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-scan-invitation"
+description = "Enables the scan_invitation command without any pre-configured scope."
+commands.allow = ["scan_invitation"]
+
+[[permission]]
+identifier = "deny-scan-invitation"
+description = "Denies the scan_invitation command without any pre-configured scope."
+commands.deny = ["scan_invitation"]
