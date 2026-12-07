@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 import {readFile} from 'node:fs/promises';
 
 const appSource=await readFile(new URL('../www/app.js',import.meta.url),'utf8');
@@ -17,7 +18,14 @@ assert.match(appSource,/createRoster,editRoster[^}]*storePokemon/s,'Android Rost
 assert.match(appSource,/function creatureRosterPortrait\(p\)/,'Android creature portraits must derive roster colors from current membership');
 assert.match(appSource,/new Set\(p\.rosterIds\|\|\[\]\)/,'Android roster rings must not repeat duplicate membership IDs');
 assert.match(appSource,/--roster-ring:conic-gradient\(\$\{stops\}\)/,'Android portraits must divide the border among assigned rosters');
-assert.match(appSource,/aria-label="\$\{esc\(`\$\{p\.name\}, Level \$\{p\.level\}, \$\{roster\.label\}`\)\}"/,'Android creature cards must announce roster names accessibly');
+const card = appSource.match(/function creatureCard\([^)]*\)\{[\s\S]*?\n\}/)?.[0];
+assert.ok(card,'Android creature card renderer is missing');
+const cardHtml = runInNewContext(card + "\ncreatureCard({id:'test',name:'Sableye',level:4},true)",{
+  state:{ui:{}},
+  creatureRosterPortrait:()=>({html:'',label:'Rosters: Watch'}),
+  esc:value=>value
+});
+assert.match(cardHtml,/aria-label="Sableye, Level 4, Rosters: Watch"/,'Android creature cards must announce roster names accessibly');
 assert.match(appSource,/label:'No roster'/,'Android cards without roster memberships must expose an accessible empty state');
 assert.match(cssSource,/\.creature-roster-portrait\{[^}]*background:var\(--roster-ring\)/,'Android roster colors must appear as a border around the portrait');
 

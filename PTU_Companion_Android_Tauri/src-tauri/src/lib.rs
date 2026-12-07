@@ -10,6 +10,7 @@ use tauri::Manager;
 use zip::ZipArchive;
 
 const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_FULL_BACKUP_PACK_BYTES: usize = 32 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ENTRIES: usize = 512;
 
@@ -284,9 +285,13 @@ fn import_content_pack(
     archive_filename: String,
     enable_ruleset_id: String,
     available_pack_ids: Vec<String>,
+    expected_sha256: Option<String>,
 ) -> Result<InstalledPack, String> {
     if !archive_filename.to_lowercase().ends_with(".ptucp") { return Err("Content packs must use the .ptucp extension.".into()); }
     let bytes = BASE64_STANDARD.decode(archive_b64.as_bytes()).map_err(|e| format!("Could not decode selected .ptucp file: {e}"))?;
+    if let Some(expected) = expected_sha256.as_deref() {
+        if !expected.eq_ignore_ascii_case(&hex_sha256(&bytes)) { return Err("Content pack SHA-256 does not match the backup manifest.".into()); }
+    }
     let mut pack = parse_pack(&bytes, &archive_filename, &available_pack_ids, &enable_ruleset_id)?;
     let pack_id = pack.manifest.get("id").and_then(Value::as_str).ok_or_else(|| "Pack manifest id is missing.".to_string())?.to_string();
     let dir = pack_store_dir(&app)?;
@@ -338,6 +343,48 @@ struct UninstallResult {
     removed_archives: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackArchiveBackup {
+    pack_id: String,
+    version: String,
+    manifest: Value,
+    archive_filename: String,
+    sha256: String,
+    archive_b64: String,
+}
+
+#[tauri::command]
+fn export_content_pack_archives(app: tauri::AppHandle) -> Result<Vec<PackArchiveBackup>, String> {
+    let dir = pack_store_dir(&app)?;
+    if !dir.exists() { return Ok(Vec::new()); }
+    let packs = load_content_packs(app)?;
+    let mut archives = Vec::new();
+    let mut total_bytes = 0usize;
+    for pack in packs {
+        let pack_id = pack.manifest.get("id").and_then(Value::as_str).unwrap_or("");
+        if !valid_id(pack_id) { return Err("Installed Content Pack has an invalid id.".into()); }
+        let version = pack.manifest.get("version").and_then(Value::as_str).unwrap_or("0.0.0");
+        let filename = format!("{}__{}.ptucp", safe_component(pack_id), safe_component(version));
+        let path = dir.join(&filename);
+        let bytes = fs::read(&path).map_err(|e| format!("Could not read installed Content Pack archive {filename}: {e}"))?;
+        if bytes.len() > MAX_ARCHIVE_BYTES { return Err(format!("Installed Content Pack archive {filename} exceeds the export limit.")); }
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        if total_bytes > MAX_FULL_BACKUP_PACK_BYTES { return Err("Installed Content Pack archives exceed the 32 MiB full-backup limit.".into()); }
+        let sha256 = hex_sha256(&bytes);
+        if !pack.archive_sha256.is_empty() && pack.archive_sha256 != sha256 {
+            return Err(format!("Installed Content Pack archive {filename} failed its SHA-256 check."));
+        }
+        archives.push(PackArchiveBackup {
+            pack_id: pack_id.to_string(), version: version.to_string(),
+            manifest: pack.manifest,
+            archive_filename: pack.archive_filename.clone(), sha256,
+            archive_b64: BASE64_STANDARD.encode(bytes),
+        });
+    }
+    Ok(archives)
+}
+
 #[tauri::command]
 fn uninstall_content_pack(app: tauri::AppHandle, pack_id: String) -> Result<UninstallResult, String> {
     if !valid_id(&pack_id) { return Err(format!("Invalid pack id: {pack_id}")); }
@@ -361,12 +408,144 @@ fn uninstall_content_pack(app: tauri::AppHandle, pack_id: String) -> Result<Unin
     Ok(UninstallResult { pack_id, removed_archives })
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn pair_tactical_lan(
+    app: tauri::AppHandle,
+    origin: String,
+    fingerprint: String,
+    invite: String,
+) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async(
+        "pair", serde_json::json!({"origin": origin, "fingerprint": fingerprint, "invite": invite}),
+    ).await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn subscribe_tactical_lan(
+    app: tauri::AppHandle,
+    events: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("subscribe", serde_json::json!({ "events": events }))
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn get_tactical_lan_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("snapshot", ())
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn set_tactical_lan_active(app: tauri::AppHandle, active: bool) -> Result<(), String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("setActive", serde_json::json!({ "active": active }))
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn tactical_lan_local_network_access(app: tauri::AppHandle, action: String) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client
+        .0
+        .run_mobile_plugin_async("localNetworkAccess", serde_json::json!({ "action": action }))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn tactical_lan_wifi_status(app: tauri::AppHandle) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("wifiStatus", ())
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn select_tactical_lan_wifi(app: tauri::AppHandle, id: String) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("selectWifi", serde_json::json!({ "id": id }))
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn discover_tactical_lan_tables(app: tauri::AppHandle) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("discoverTables", ())
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn stop_tactical_lan_discovery(app: tauri::AppHandle) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("stopDiscovery", ())
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn share_tactical_lan_sheet(app: tauri::AppHandle, submission: Value) -> Result<Value, String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client
+        .0
+        .run_mobile_plugin_async("shareSheet", serde_json::json!({ "submission": submission }))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn send_tactical_lan_move(app: tauri::AppHandle, command: Value) -> Result<(), String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("sendMove", serde_json::json!({ "command": command }))
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn send_tactical_lan_attack(app: tauri::AppHandle, command: Value) -> Result<(), String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("sendAttack", serde_json::json!({ "command": command }))
+        .await.map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn forget_tactical_lan(app: tauri::AppHandle) -> Result<(), String> {
+    let client = app.state::<tauri_plugin_ptu_tactical_lan::TacticalLan<tauri::Wry>>();
+    client.0.run_mobile_plugin_async("forget", ())
+        .await.map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![load_content_packs, import_content_pack, set_content_pack_enabled, uninstall_content_pack])
-        .run(tauri::generate_context!())
-        .expect("error while running PTU Companion");
+        .plugin(tauri_plugin_fs::init());
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(tauri_plugin_ptu_tactical_lan::init())
+        .invoke_handler(tauri::generate_handler![
+            load_content_packs, export_content_pack_archives, import_content_pack, set_content_pack_enabled, uninstall_content_pack,
+            pair_tactical_lan, subscribe_tactical_lan, get_tactical_lan_snapshot,
+            set_tactical_lan_active, send_tactical_lan_move, send_tactical_lan_attack,
+            forget_tactical_lan, share_tactical_lan_sheet,
+            tactical_lan_local_network_access, tactical_lan_wifi_status, select_tactical_lan_wifi,
+            discover_tactical_lan_tables, stop_tactical_lan_discovery
+        ]);
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        load_content_packs, export_content_pack_archives, import_content_pack, set_content_pack_enabled, uninstall_content_pack
+    ]);
+    builder.run(tauri::generate_context!()).expect("error while running PTU Companion");
 }

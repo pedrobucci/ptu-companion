@@ -1,10 +1,11 @@
 import {normalizeLote241Definition} from './rules/lote241-decisions.mjs';
 import {previewBoundEntityAction} from './rules/bound-entities.mjs';
 import {pusherExperienceGain,resolvePushedSkills,previewSkillTrainer,hasCaretakingFeature,applyCaretakingSpecies,previewRebalancing,previewThisOnesSpecial} from './pokemon-caretaking.mjs';
+import {applyHeavyMetalBase,heavyMetalEffect} from './rules/pokemon-engine.mjs';
 import {resolveMoveCapabilities} from './rules/move-capabilities.mjs';
 import {BASIC_RANGED_CAPABILITIES} from './rules/poke-edge-normalization.mjs';
-import {buildPokemonPreview, buildPokemonProgressionPreview, buildPokemonRestatPreview, resolvePokemonMoveLimit, autoBalancedAllocations, NATURES, parseTutorPointCost, evaluatePokeEdgePrerequisite, moveTrainingPoolUsage, isNaturalTutorMove, tutorRestrictionForMove, relationExemptionsFromPokeEdges, isUnderdogPokemon, pokeEdgeRequiresUnderdog, levelAbilitySlots, eligibleAbilities, applyNature, normalizeBaseStats, normalizeAllocations, STAT_KEYS, validateBaseRelations} from './rules/pokemon-engine.mjs';
-import {getPokemonModifierSummary, resolveMoveDamage} from './rules/modifier-engine.mjs';
+import {buildPokemonPreview, buildPokemonProgressionPreview, buildPokemonRestatPreview, resolvePokemonMoveLimit, autoBalancedAllocations, NATURES, parseTutorPointCost, evaluatePokeEdgePrerequisite, moveTrainingPoolUsage, isNaturalTutorMove, tutorRestrictionForMove, relationExemptionsFromPokeEdges, isUnderdogPokemon, pokeEdgeRequiresUnderdog, levelAbilitySlots, eligibleAbilities, nativeAbilityChoiceError, applyNature, normalizeBaseStats, normalizeAllocations, STAT_KEYS, validateBaseRelations} from './rules/pokemon-engine.mjs';
+import {getPokemonModifierSummary, resolveMoveDamage, weightClassDamageKind} from './rules/modifier-engine.mjs';
 import {resolveHeldItemEffect, applyHeldItemToTypeProfile, applyHeldItemToEffectiveStats} from './rules/held-item-engine.mjs';
 import {resolveTrainerModel,resolveBoundFeatureEffects} from './rules/trainer-engine.mjs';
 import {previewTrainerProgression,applyTrainerProgression,previewTrainerXpPurchase,applyTrainerXpPurchase} from './rules/trainer-progression-engine.mjs';
@@ -537,7 +538,7 @@ function speciesBaseStatTotal(species){
   return STAT_KEYS.reduce((sum,k)=>sum+Number(base[k]||0),0);
 }
 function edgeStatAllocation(edge){ return normalizeAllocations(edge?.statAllocation||edge?.statAllocations||{}); }
-function resolvePokemonPokeEdgeStats({pokemon,species,detailsOverride=null,excludedEdgeInstances=[]}={}){
+function resolvePokemonPokeEdgeStats({pokemon,species,rulesetId,abilities=null,detailsOverride=null,excludedEdgeInstances=[]}={}){
   const details=detailsOverride||pokemon?.details||{};
   species=applyCaretakingSpecies(species,details);
   const excluded=new Set((excludedEdgeInstances||[]).map(String));
@@ -566,7 +567,10 @@ function resolvePokemonPokeEdgeStats({pokemon,species,detailsOverride=null,exclu
     for(const k of STAT_KEYS) bonusAllocation[k]+=allocation[k];
     applied.push({edgeId:id,name:edge?.name||id,kind:'bonus_stat_allocation',stats:allocation,points:spent});
   }
-  const modifiedBase=addStatMaps(base,baseBonus);
+  const heavyMetal=heavyMetalEffect(abilities??resolveCreatureAbilityRecords({pokemon:{...pokemon,details},species,rulesetId}));
+  const beforeAbility=addStatMaps(base,baseBonus);
+  const modifiedBase=applyHeavyMetalBase(beforeAbility,heavyMetal);
+  for(const key of STAT_KEYS) baseBonus[key]+=modifiedBase[key]-beforeAbility[key];
   const natureAdjusted=applyNature(modifiedBase,details.nature||'Hardy').stats;
   const levelAllocation=normalizeAllocations(details.statAllocations||{});
   const permanentFinal=addStatMaps(natureAdjusted,levelAllocation,bonusAllocation);
@@ -597,12 +601,17 @@ function statAllocationTargetMeta(edge,species,details={}){
   return {allocationRequired:false,allocationPoints:0,allocationAllowedStats:[],allocationLabel:null};
 }
 
-function applyPokeEdgeStatsToPreview({preview,pokemon,species,gmOverride=false,excludedEdgeInstances=[]}={}){
+function applyPokeEdgeStatsToPreview({preview,pokemon,species,rulesetId,gmOverride=false,excludedEdgeInstances=[]}={}){
   if(!preview||!species)return preview;
   const originalDetails=pokemon?.details||{};
   const syntheticDetails={...JSON.parse(JSON.stringify(originalDetails)),nature:typeof preview.nature==='string'?preview.nature:(preview.nature?.name||originalDetails.nature||'Hardy'),statAllocations:{...(preview.statAllocations||originalDetails.statAllocations||{})},baseStats:{...(preview.baseStats||originalDetails.baseStats||{})},finalStats:{...(preview.finalStats||originalDetails.finalStats||{})}};
+  if(preview.selectedAbilities){
+    syntheticDetails.abilities=preview.selectedAbilities;
+    syntheticDetails.abilityRecords=(syntheticDetails.abilityRecords||[])
+      .filter(row=>!['species_starting','level_choice','native_extra'].includes(row?.sourceKind));
+  }
   const syntheticPokemon={...pokemon,level:Number(preview.targetLevel??preview.level??pokemon?.level??1),details:syntheticDetails};
-  const edgeStats=resolvePokemonPokeEdgeStats({pokemon:syntheticPokemon,species,detailsOverride:syntheticDetails,excludedEdgeInstances});
+  const edgeStats=resolvePokemonPokeEdgeStats({pokemon:syntheticPokemon,species,rulesetId,detailsOverride:syntheticDetails,excludedEdgeInstances});
   preview.resolvedStatEffects=edgeStats;
   preview.resolvedFinalStats={...edgeStats.permanentFinal};
   preview.resolvedMaxHp=edgeStats.maxHp;
@@ -703,7 +712,8 @@ function nativeAbilitySlotsForSpecies(species,level){
   const native=eligibleAbilities(species?.abilities||species?.ability_slots||[]);
   return levelAbilitySlots(level).map((slot,index)=>({
     ...slot,index,
-    options:native.filter(a=>slot.allowedCategories.includes(a.category)).map(a=>({name:a.name,category:a.category,slot:a.slot||null}))
+    options:native.filter(a=>slot.allowedCategories.includes(a.category)).map(({name,category,sourceSlot,choiceGroup,choiceLabel})=>
+      ({name,category,slot:sourceSlot,...(choiceGroup?{choiceGroup,choiceLabel}:{})}))
   }));
 }
 function resolveCreatureAbilityRecords({pokemon,species,rulesetId,heldItemEffect=null}){
@@ -770,7 +780,7 @@ function resolveChannelPokemonStats(pokemon,rulesetId){
   if(!baseSpecies)throw Object.assign(new Error('Reference Pokémon must have a Species definition.'),{status:400});
   const form=resolveSpeciesFormState({species:baseSpecies,pokemon});
   if(!form.valid)throw Object.assign(new Error('Reference Pokémon has invalid Form state.'),{status:400});
-  const swaps=form.applied.flatMap(f=>f.statSwaps||[]),base=resolvePokemonPokeEdgeStats({pokemon,species:swaps.length?baseSpecies:form.species}),stats=swaps.length?applyPokemonFormStatSwaps(base,swaps):base;
+  const swaps=form.applied.flatMap(f=>f.statSwaps||[]),base=resolvePokemonPokeEdgeStats({pokemon,species:swaps.length?baseSpecies:form.species,rulesetId}),stats=swaps.length?applyPokemonFormStatSwaps(base,swaps):base;
   const held=resolvePokemonHeldItem({rulesetId,pokemon,species:baseSpecies}),stages={...(pokemon.combatStages||pokemon.details?.combatStages||{})},names=new Set((pokemon.details?.statusAfflictions||[]).map(s=>typeof s==='string'?s:s.name));
   if(names.has('Burned'))stages.defense=Number(stages.defense||0)-2;
   if(names.has('Poisoned')||names.has('Badly Poisoned'))stages.spDefense=Number(stages.spDefense||0)-2;
@@ -781,7 +791,7 @@ function resolveChannelPokemonStats(pokemon,rulesetId){
 function resolvedCreatureModel({pokemon,species,rulesetId,heldItemEffect=null,heldItemDefinition=null,edgeStatsOverride=null}){
   const details=pokemon?.details||{};
   const abilities=resolveCreatureAbilityRecords({pokemon,species,rulesetId,heldItemEffect});
-  const edgeStats=edgeStatsOverride||resolvePokemonPokeEdgeStats({pokemon,species});
+  const edgeStats=edgeStatsOverride||resolvePokemonPokeEdgeStats({pokemon,species,rulesetId,abilities});
   const resolvedPokemon={...pokemon,details:{...details,combatStages:pokemon.combatStages??details.combatStages,finalStats:{...edgeStats.permanentFinal}}};
   const modifierSummary=getPokemonModifierSummary(resolvedPokemon,{heldItemEffect,abilities});
   const effectiveStats=applyHeldItemToEffectiveStats(edgeStats.permanentFinal,heldItemEffect);
@@ -790,6 +800,7 @@ function resolvedCreatureModel({pokemon,species,rulesetId,heldItemEffect=null,he
   const accuracyTraining=Object.fromEntries(accuracyTrainingMap(details));
   return {
     pokemonId:pokemon?.id||null,speciesId:species?.id||null,level:Number(pokemon?.level||1),
+    weightClass:resolvePokemonWeightClass(species,abilities),
     stats:{stored:{...(details.finalStats||{})},permanent:{...edgeStats.permanentFinal},effective:effectiveStats,breakdown:{...edgeStats,maxHp:Math.max(1,Number(pokemon?.level||1)+(Number(effectiveStats.hp)||0)*3+10)}},
     skills:skillResolution.skills,skillModifiers:skillResolution.applied,
     moveLimit:resolvePokemonMoveLimit({base:details.moveLimitBase??6,modifier:details.moveLimitModifier??0,abilities}),
@@ -799,6 +810,13 @@ function resolvedCreatureModel({pokemon,species,rulesetId,heldItemEffect=null,he
     relationExemptions:edgeStats.baseRelations.exemptStats,
     evolutionLocked:edgeStats.evolutionLocked,evolutionLockSource:edgeStats.evolutionLockSource
   };
+}
+
+function resolvePokemonWeightClass(species,abilities){
+  const base=Number(species?.raw?.weight?.weight_class);
+  if(!Number.isInteger(base)||base<1) return null;
+  const bonus=heavyMetalEffect(abilities)?.weightClassBonus??0;
+  return {base,effective:base+bonus,source:bonus?'Heavy Metal':null};
 }
 
 function json(res,status,data){res.status=status;res.data=data;return true;}
@@ -811,7 +829,7 @@ async function handleApi(req,res,url){
     return json(res,200,{ok:true,desktopSession});
   }
   if(req.method==='GET' && url.pathname==='/api/health'){
-    return json(res,200,{ok:true,version:'2.2.0-beta.50',persistence:'android-local',database:'app-data/content-packs + WebView local storage',schemaVersion:5,definitions:{database:'embedded mobile bundle + installed .ptucp overlays',activeRuleset:getActiveRuleset()}});
+    return json(res,200,{ok:true,version:'2.2.0-beta.68',persistence:'android-local',database:'app-data/content-packs + WebView local storage',schemaVersion:5,definitions:{database:'embedded mobile bundle + installed .ptucp overlays',activeRuleset:getActiveRuleset()}});
   }
   if(req.method==='GET' && url.pathname==='/api/rulesets'){
     const activeRulesetId=getActiveRuleset();
@@ -875,7 +893,7 @@ async function handleApi(req,res,url){
     if(!archiveB64) throw Object.assign(new Error('No .ptucp archive was received.'),{status:400});
     const enableRulesetId=String(payload.enableRulesetId||getActiveRuleset());
     const availablePackIds=definitions.getPacks().map(p=>String(p.id));
-    const pack=await invoke('import_content_pack',{archiveB64,archiveFilename,enableRulesetId,availablePackIds});
+    const pack=await invoke('import_content_pack',{archiveB64,archiveFilename,enableRulesetId,availablePackIds,expectedSha256:payload.expectedSha256||null});
     applyImportedPack(pack);
     return json(res,200,{ok:true,pack:{id:importedPackId(pack),name:importedPackName(pack),version:importedPackVersion(pack),counts:pack.counts||{},warnings:pack.warnings||[],archiveSha256:pack.archiveSha256||null,enabled:packEnabledInRuleset(importedPackId(pack),enableRulesetId)},activeRulesetId:getActiveRuleset(),counts:definitions.getCounts(getActiveRuleset())});
   }
@@ -987,10 +1005,10 @@ async function handleApi(req,res,url){
     const species=buildFormResolution.species;
     const incomingEvolution=definitions.getIncomingEvolution({speciesName:species.name,sourceId:species.sourceId});
     const preEvolutionSpecies=definitions.getEvolutionAncestry({rulesetId,speciesName:species.name,sourceId:species.sourceId});
-    const allocations=payload.autoAllocate
-      ? autoBalancedAllocations({baseStats:species.baseStats,nature:payload.nature,level:payload.level})
-      : payload.allocations;
     const moveLimitAbilities=moveLimitAbilityDefinitions(rulesetId,species.raw?.fixed_build?species.abilities.map(ability=>ability.name):payload.selectedAbilities||[]);
+    const allocations=payload.autoAllocate
+      ? autoBalancedAllocations({baseStats:applyHeavyMetalBase(normalizeBaseStats(species.baseStats||{}),heavyMetalEffect(moveLimitAbilities)),nature:payload.nature,level:payload.level})
+      : payload.allocations;
     let preview=buildPokemonPreview({
       species,level:payload.level,nature:payload.nature,allocations,
       selectedAbilities:payload.selectedAbilities,selectedMoves:payload.autoSelectMoves?[]:payload.selectedMoves,
@@ -1041,7 +1059,8 @@ async function handleApi(req,res,url){
       selectedAbilities:payload.selectedAbilities,selectedMoves:payload.selectedMoves,
       evolutionTarget:selectedEvolution?applyCaretakingSpecies(selectedEvolution.target,details):null,evolutionEdge:selectedEvolution||null,evolutionAllocations:payload.evolutionAllocations,
       manualEvolutionCondition:!!payload.manualEvolutionCondition,gmOverride:!!payload.gmOverride,
-      baseRelationExemptStats:relationExemptionsFromPokeEdges(details.pokeEdges||[]),moveLimitAbilities:moveLimitAbilityDefinitions(rulesetId,moveLimitNames)
+      baseRelationExemptStats:relationExemptionsFromPokeEdges(details.pokeEdges||[]),moveLimitAbilities:moveLimitAbilityDefinitions(rulesetId,moveLimitNames),
+      heavyMetalDefinition:definitions.getResolved({rulesetId,kind:'abilities',id:'heavy-metal'})
     });
     preview.experienceGainBreakdown=experienceGainBreakdown;
     const strengthOwned=(details.pokeEdges||[]).some(e=>capabilityKey(e?.id||e?.name)==='underdogs-strength');
@@ -1054,7 +1073,7 @@ async function handleApi(req,res,url){
       for(const edge of (details.pokeEdges||[])) if(capabilityKey(edge?.id||edge?.name)==='realized-potential') removedForEvolution.push(edge);
     }
     const targetSpecies=selectedEvolution?.target||species;
-    applyPokeEdgeStatsToPreview({preview,pokemon,species:targetSpecies,gmOverride:!!payload.gmOverride,excludedEdgeInstances:removedForEvolution.map(e=>e.instanceId).filter(Boolean)});
+    applyPokeEdgeStatsToPreview({preview,pokemon,species:targetSpecies,rulesetId,gmOverride:!!payload.gmOverride,excludedEdgeInstances:removedForEvolution.map(e=>e.instanceId).filter(Boolean)});
     preview.pokeEdgeChanges={
       remove:removedForEvolution.map(e=>({instanceId:e.instanceId||null,id:e.id,name:e.name,cost:Number(e.cost||0),reason:'Evolved to a Species with Base Stat Total 45 or higher.'})),
       tutorPointRefund:removedForEvolution.reduce((sum,e)=>sum+Number(e.cost||0),0)
@@ -1148,27 +1167,40 @@ async function handleApi(req,res,url){
     const speciesTypes=species.types||pokemon.types||[];
     const held=resolvePokemonHeldItem({rulesetId,pokemon,species:baseSpecies});
     const formStatSwaps=referenceFormResolution.applied.flatMap(form=>form.statSwaps||[]);
-    const calculatedStats=resolvePokemonPokeEdgeStats({pokemon,species:formStatSwaps.length?baseSpecies:species});
+    const abilities=resolveCreatureAbilityRecords({pokemon,species,rulesetId,heldItemEffect:held.effect});
+    const calculatedStats=resolvePokemonPokeEdgeStats({pokemon,species:formStatSwaps.length?baseSpecies:species,rulesetId,abilities});
     const edgeStats=formStatSwaps.length?applyPokemonFormStatSwaps(calculatedStats,formStatSwaps):calculatedStats;
     const resolvedPokemonForCombat={...pokemon,details:{...details,finalStats:{...edgeStats.permanentFinal},combatStages:pokemon.combatStages||{}}};
-    const abilities=resolveCreatureAbilityRecords({pokemon,species,rulesetId,heldItemEffect:held.effect});
     const modifierSummary=getPokemonModifierSummary(resolvedPokemonForCombat,{heldItemEffect:held.effect,abilities});
+    const userWeightClass=resolvePokemonWeightClass(species,abilities)?.effective;
     const accuracyMap=accuracyTrainingMap(details);
     const moves=(Array.isArray(details.moves)?details.moves:[]).map(m=>{
       const id=slug(m.id||m.name); const definition=id?definitions.getResolved({rulesetId,kind:'moves',id}):null;
-      const damageArgs={pokemon:resolvedPokemonForCombat,moveDefinition:definition,speciesTypes,getDamageBase:db=>definitions.getDamageBase(db),heldItemEffect:held.effect,abilities};
+      const damageArgs={pokemon:resolvedPokemonForCombat,moveDefinition:definition,speciesTypes,getDamageBase:db=>definitions.getDamageBase(db),heldItemEffect:held.effect,abilities,userWeightClass};
       const resolvedDamage=definition?resolveMoveDamage(damageArgs):null;
       const anchorDamage=resolvedDamage?.anchorStabAvailable?resolveMoveDamage({...damageArgs,fromAnchor:true}):null;
+      const weightKind=weightClassDamageKind(definition);
+      const weightDamage=weightKind==='target' || (weightKind==='difference' && userWeightClass)
+        ? Array.from({length:8},(_,index)=>{
+          const targetWeightClass=index+1;
+          const damage=resolveMoveDamage({...damageArgs,targetWeightClass});
+          const anchor=damage?.anchorStabAvailable?resolveMoveDamage({...damageArgs,targetWeightClass,fromAnchor:true}):null;
+          return {targetWeightClass,damage,anchor};
+        }).filter(row=>row.damage)
+        : null;
       const accuracyTrainingRanks=accuracyMap.get(id)||0;
       const accuracyRollBonus=modifierSummary.accuracyRollBonus;
       const baseAc=definition?.ac==null?null:Number(definition.ac);
       const effectiveAc=baseAc==null||!Number.isFinite(baseAc)?baseAc:Math.max(0,baseAc-accuracyTrainingRanks);
-      return {record:m,definition,linkedFormMoveKey:linkedFormMoveKey(species,id),resolvedDamage,anchorDamage,accuracyTrainingRanks,accuracyRollBonus,effectiveAc};
+      return {record:m,definition,linkedFormMoveKey:linkedFormMoveKey(species,id),resolvedDamage,anchorDamage,weightDamage,accuracyTrainingRanks,accuracyRollBonus,effectiveAc};
     });
     const abilitySlots=nativeAbilitySlotsForSpecies(species,pokemon.level);
     const nativeSelected=[...(Array.isArray(details.abilities)?details.abilities.filter(Boolean):[])];
     for(const rec of (Array.isArray(details.abilityRecords)?details.abilityRecords:[])) if(['species_starting','level_choice','native_extra'].includes(String(rec?.sourceKind||'')) && rec?.name && !nativeSelected.some(x=>abilitySlug(x)===abilitySlug(rec.name))) nativeSelected.push(rec.name);
-    const abilitySlotStatus={expected:abilitySlots.length,selected:nativeSelected.length,unresolved:abilitySlots.slice(nativeSelected.length).map(s=>({label:s.label,unlockLevel:s.unlockLevel}))};
+    const legacyChoiceLabels=new Set(abilitySlots.flatMap(slot=>slot.options.map(option=>option.choiceLabel).filter(Boolean)).map(abilitySlug));
+    const unresolved=abilitySlots.filter((slot,index)=>!nativeSelected[index] || legacyChoiceLabels.has(abilitySlug(nativeSelected[index])))
+      .map(({label,unlockLevel})=>({label,unlockLevel}));
+    const abilitySlotStatus={expected:abilitySlots.length,selected:nativeSelected.length-nativeSelected.filter(name=>legacyChoiceLabels.has(abilitySlug(name))).length,unresolved};
     const outgoing=definitions.getOutgoingEvolutions({rulesetId,speciesName:baseSpecies.name,sourceId:baseSpecies.sourceId});
     const incoming=definitions.getIncomingEvolution({speciesName:baseSpecies.name,sourceId:baseSpecies.sourceId});
     const typeProfile=applyHeldItemToTypeProfile(definitions.getDefensiveTypeProfile(speciesTypes),held.effect);
@@ -1197,8 +1229,11 @@ async function handleApi(req,res,url){
       if(!allowed && !payload.gmOverride) errors.push(`${value} is not valid for ${slots[i].label}.`);
     }
     if(selected.length>slots.length && !payload.gmOverride) errors.push(`Only ${slots.length} native Ability slot${slots.length===1?' is':'s are'} unlocked at Level ${pokemon.level}.`);
+    const canonical=selected.map((name,index)=>slots[index]?.options.find(option=>abilitySlug(option.name)===abilitySlug(name))?.name??name);
+    const choiceError=nativeAbilityChoiceError(canonical,slots);
+    if(choiceError && !payload.gmOverride) errors.push(choiceError);
     if(errors.length) return json(res,200,{valid:false,errors,abilitySlots:slots});
-    details.abilities=selected.slice(0,Math.max(slots.length,selected.length)).filter(Boolean);
+    details.abilities=canonical.filter(Boolean);
     details.ability=details.abilities[0]||'';
     details.abilityRecords=details.abilities.map((name,index)=>{
       const src=abilitySourceForIndex(index);
@@ -1215,6 +1250,12 @@ async function handleApi(req,res,url){
     for(let i=details.pokeEdges.length-1;i>=0;i--){const edge=details.pokeEdges[i];if(capabilityKey(edge?.id)==='advanced-connection'&&!activeAbilities.has(capabilityKey(edge.connectionAbilityId||edge.targetId))){details.pokeEdges.splice(i,1);const refund=Math.max(0,Number(edge.cost||0));details.tutorPointsSpent=Math.max(0,Number(details.tutorPointsSpent||0)-refund);removeDerivedEffectsForRefund(details,edge);removedConnections.push({...edge,refundedTutorPoints:refund});}}
     details.tutorPointsRemaining=Math.max(0,Number(details.tutorPointsEarned||0)-Number(details.tutorPointsSpent||0));
     const updatedAbilities=resolveCreatureAbilityRecords({pokemon:correctedPokemon,species:activeResolution.valid?activeResolution.species:species,rulesetId,heldItemEffect:held});
+    const previousHeavyMetal=heavyMetalEffect(resolveCreatureAbilityRecords({pokemon,species,rulesetId}));
+    const permanentAbilities=resolveCreatureAbilityRecords({pokemon:correctedPokemon,species,rulesetId});
+    if(previousHeavyMetal?.baseStats.defense || heavyMetalEffect(permanentAbilities)?.baseStats.defense){
+      const stats=resolvePokemonPokeEdgeStats({pokemon:correctedPokemon,species,rulesetId,abilities:permanentAbilities});
+      Object.assign(details,{natureAdjustedBaseStats:stats.natureAdjusted,finalStats:stats.permanentFinal});
+    }
     details.moveLimitEffective=resolvePokemonMoveLimit({base:details.moveLimitBase??6,modifier:details.moveLimitModifier??0,abilities:updatedAbilities}).effective;
     return json(res,200,{valid:true,details,abilitySlots:slots,abilities:updatedAbilities});
   }
@@ -1266,8 +1307,9 @@ async function handleApi(req,res,url){
     const restatFormResolution=resolveSpeciesFormState({species:baseSpecies,pokemon,payload,includeActive:false});
     if(!restatFormResolution.valid)return json(res,400,{error:'Stored permanent Pokémon Form state is not valid.',formResolution:restatFormResolution});
     const species=restatFormResolution.species;
-    const preview=buildPokemonRestatPreview({pokemon,species,allocations:payload.allocations,gmOverride:!!payload.gmOverride,baseRelationExemptStats:relationExemptionsFromPokeEdges(details.pokeEdges||[])});
-    applyPokeEdgeStatsToPreview({preview,pokemon,species,gmOverride:!!payload.gmOverride});
+    const heavyMetal=heavyMetalEffect(resolveCreatureAbilityRecords({pokemon,species,rulesetId}));
+    const preview=buildPokemonRestatPreview({pokemon,species,allocations:payload.allocations,gmOverride:!!payload.gmOverride,baseRelationExemptStats:relationExemptionsFromPokeEdges(details.pokeEdges||[]),heavyMetal});
+    applyPokeEdgeStatsToPreview({preview,pokemon,species,rulesetId,gmOverride:!!payload.gmOverride});
     return json(res,200,{rulesetId,species:{id:species.id,name:species.name,types:species.types||[]},preview});
   }
 
@@ -1283,8 +1325,9 @@ async function handleApi(req,res,url){
       const projected={...pokemon,details:change.details};
       const resolution=resolveSpeciesFormState({species:baseSpecies,pokemon:projected,payload,includeActive:false});
       if(!resolution.valid)throw new Error('Resolve Form requirements before Re-Balancing.');
-      const preview=buildPokemonRestatPreview({pokemon:projected,species:resolution.species,allocations:payload.allocations,gmOverride:!!payload.gmOverride,baseRelationExemptStats:relationExemptionsFromPokeEdges(change.details.pokeEdges||[])});
-      applyPokeEdgeStatsToPreview({preview,pokemon:projected,species:resolution.species,gmOverride:!!payload.gmOverride});
+      const heavyMetal=heavyMetalEffect(resolveCreatureAbilityRecords({pokemon:projected,species:resolution.species,rulesetId}));
+      const preview=buildPokemonRestatPreview({pokemon:projected,species:resolution.species,allocations:payload.allocations,gmOverride:!!payload.gmOverride,baseRelationExemptStats:relationExemptionsFromPokeEdges(change.details.pokeEdges||[]),heavyMetal});
+      applyPokeEdgeStatsToPreview({preview,pokemon:projected,species:resolution.species,rulesetId,gmOverride:!!payload.gmOverride});
       Object.assign(change.details,{statAllocations:preview.statAllocations,natureAdjustedBaseStats:preview.natureAdjustedBaseStats,finalStats:preview.resolvedFinalStats||preview.finalStats});
       return json(res,200,{valid:preview.valid,preview,change,maxHp:preview.resolvedMaxHp||preview.maxHp});
     }catch(error){return json(res,400,{error:error.message});}
@@ -1331,7 +1374,7 @@ async function handleApi(req,res,url){
       const projected={...pokemon,types:change.types,details:change.details};
       const resolution=resolveSpeciesFormState({species,pokemon:projected,payload,includeActive:false});
       if(!resolution.valid)throw new Error('Resolve the Pokémon Form requirements before applying this trait.');
-      const stats=resolvePokemonPokeEdgeStats({pokemon:projected,species:resolution.species,detailsOverride:change.details});
+      const stats=resolvePokemonPokeEdgeStats({pokemon:projected,species:resolution.species,rulesetId,detailsOverride:change.details});
       Object.assign(change.details,{natureAdjustedBaseStats:stats.natureAdjustedBaseStats,finalStats:stats.permanentFinal});
       Object.assign(change.record,{sourceVersionId:feature.versionId,sourceId:feature.sourceId,sourcePage:feature.sourcePage});
       return json(res,200,{valid:true,change,types:change.types.map(type=>String(type).toLowerCase()),maxHp:stats.maxHp,finalStats:stats.permanentFinal,feature:{id:feature.id,name:feature.name,sourceId:feature.sourceId,sourcePage:feature.sourcePage}});
@@ -1488,7 +1531,7 @@ moveSlots:{used:pokemonMoveSlotsUsed(knownMoves),limit:resolvePokemonMoveLimit({
             prerequisites:edge.prerequisites||edge.raw?.prerequisites_text||null,effect:edge.effect||edge.raw?.effect_text||null,gmOverride:!!payload.gmOverride,manualConfirmed:!!payload.manualConfirm,acquiredAt:new Date().toISOString()};
           const projectedDetails=JSON.parse(JSON.stringify(details)); projectedDetails.pokeEdges.push(resultRecord);
           if(['realized-potential','mixed-sweeper','underdogs-strength'].includes(edgeKey)){
-            const projected=resolvePokemonPokeEdgeStats({pokemon:{...pokemon,details:projectedDetails},species,detailsOverride:projectedDetails});
+            const projected=resolvePokemonPokeEdgeStats({pokemon:{...pokemon,details:projectedDetails},species,rulesetId,detailsOverride:projectedDetails});
             if(projected.baseRelations.violations.length && !payload.gmOverride) errors.push(...projected.baseRelations.violations.map(v=>v.message));
           }
           if(errors.length) resultRecord=null;
@@ -1638,7 +1681,7 @@ moveSlots:{used:pokemonMoveSlotsUsed(knownMoves),limit:resolvePokemonMoveLimit({
     if(payload.action!=='edit_move'){details.tutorPointsEarned=earned; details.tutorPointsRemaining=Math.max(0,earned-Number(details.tutorPointsSpent||spent));}
     if(!errors.length) details.trainingHistory.push({date:new Date().toISOString(),action:payload.action,cost:payload.freeGrant?0:cost,record:resultRecord});
     details.moveLimitEffective=resolvePokemonMoveLimit({base:details.moveLimitBase??6,modifier:details.moveLimitModifier??0,abilities:currentAbilityRecords()}).effective;
-    const resolvedStatEffects=resolvePokemonPokeEdgeStats({pokemon:{...pokemon,details},species,detailsOverride:details});
+    const resolvedStatEffects=resolvePokemonPokeEdgeStats({pokemon:{...pokemon,details},species,rulesetId,detailsOverride:details});
     const resolvedSkills=resolvePokemonSkills(species,details);
     return json(res,200,{valid:errors.length===0,errors,cost,tutorPoints:{earned:Number(details.tutorPointsEarned??earned),spent:Number(details.tutorPointsSpent??spent),remaining:details.tutorPointsRemaining},details,resultRecord,resolvedStatEffects,resolvedSkills});
   }
@@ -1692,6 +1735,33 @@ moveSlots:{used:pokemonMoveSlotsUsed(knownMoves),limit:resolvePokemonMoveLimit({
     return json(res,200,hydrateStateForClient(repo.loadState()));
   }
   return false;
+}
+
+export function pokemonFilterFacts(pokemon){
+  const details=pokemon.details||{};
+  const rulesetId=getActiveRuleset();
+  const speciesId=details.speciesDefinitionId||capabilityKey(pokemon.species);
+  const baseSpecies=definitions.getResolved({rulesetId,kind:'species',id:speciesId});
+  const form=baseSpecies?resolveSpeciesFormState({species:baseSpecies,pokemon}):null;
+  const species=form?.valid?form.species:baseSpecies;
+  const held=resolvePokemonHeldItem({rulesetId,pokemon,species:baseSpecies});
+  const capabilities=resolvePokemonCapabilities(species||{capabilities:normalizeCapabilities(details.capabilities)},details,rulesetId).capabilities;
+  const capabilityValues={};
+  const capabilityNames=[];
+  for(const cap of capabilities.filter(Boolean)){
+    const entries=cap.kind==='jump'?[['High Jump',cap.high],['Long Jump',cap.long]]:[[cap.name||cap.capability_id||(typeof cap==='string'?cap:null),cap.value]];
+    for(const [name,value] of entries){
+      if(!name||(value!=null&&Number(value)===0))continue;
+      capabilityNames.push(name);
+      if(value!=null&&Number.isFinite(Number(value)))capabilityValues[slugId(name)]=Number(value);
+    }
+  }
+  return {
+    type:form?.valid?species.types||pokemon.types||[]:pokemon.types||[],
+    capability:capabilityNames,capabilityValues,
+    ability:resolveCreatureAbilityRecords({pokemon,species,rulesetId,heldItemEffect:held.effect}).map(record=>record.name),
+    move:(details.moves||[]).map(move=>typeof move==='string'?move:move.name||move.id)
+  };
 }
 
 export async function mobileFetch(input,init={}){

@@ -1,0 +1,2 @@
+-keep class com.ptu.companion.lan.TacticalLanPlugin { *; }
+-keep class com.ptu.companion.lan.LanEvents { *; }

@@ -34,6 +34,6 @@ assert.match(appSource,/function moveKeywordEntries\(move=\{\}\)/,'Android must 
 assert.match(appSource,/moveKeywordReferenceHtml\(def\|\|m\)/,'Android Creature Move cards must show keyword references');
 assert.match(appSource,/event\.stopPropagation\(\);openMoveKeywordInfo/,'Keyword buttons must not trigger parent card actions');
 assert.match(appSource,/PTU Core 1\.05 keyword reference/,'Keyword modal must identify the source ruleset');
-assert.match(appSource,/function openMobileMore\(\)\{[\s\S]*?route\('combat'\)/,'Android compact navigation must expose the Combat screen under More');
+assert.match(appSource,/\['combat',\s*'[^']+',\s*'Combat'\]/,'Android compact navigation must expose the Combat screen in All');
 
 console.log('Stage A.9 Android Move Keyword regression OK');

@@ -1,6 +1,8 @@
 node_modules/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/plugins/tactical-lan/android/.tauri/
+src-tauri/plugins/tactical-lan/android/build/
 dist/
 *.log
 .env

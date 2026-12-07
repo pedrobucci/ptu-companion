@@ -63,6 +63,10 @@ try{
  for(const [name,source] of [['Windows',serverSource],['Android API',mobileApi],['Android runtime',runtime]]){assert(source.includes("payload.action==='edit_move'"),name+': edit action missing');assert(source.includes("shortfallMethod==='gm_grant'"),name+': GM grant ledger missing');}
  const UIs=await Promise.all(['static-preview/app.js','../PTU_Companion_Android_Tauri/www/app.js'].map(path=>readFile(join(root,path),'utf8')));
  const extract=s=>{const start=s.indexOf('async function editPokemonMoveOrigin(');return s.slice(start,s.indexOf('async function learnPokemonTrainingMove(',start));};
- assert.equal(extract(UIs[0]),extract(UIs[1]),'Windows/Android edit UI must match');
+ const windowsEdit=extract(UIs[0]);
+ const androidEdit=extract(UIs[1]);
+ assert(windowsEdit.includes('state.ui.gmOverride'),'Windows edit must use the GM setting');
+ assert(!androidEdit.includes('state.ui.gmOverride'),'Android edit must not use the saved GM setting');
+ assert.equal(windowsEdit.replaceAll('state.ui.gmOverride','gmOverrideEnabled()'),androidEdit,'Move-origin edit must share the same workflow with platform-specific GM authorization');
 }finally{if(child.exitCode===null){child.kill();await new Promise(resolve=>child.once('exit',resolve));}await rm(dataDir,{recursive:true,force:true});}
 console.log('Issue #27 Move-origin editing verified for Windows and Android.');

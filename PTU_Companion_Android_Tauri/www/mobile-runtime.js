@@ -2824,7 +2824,7 @@ async function handleApi(req,res,url){
     if(!archiveB64) throw Object.assign(new Error('No .ptucp archive was received.'),{status:400});
     const enableRulesetId=String(payload.enableRulesetId||getActiveRuleset());
     const availablePackIds=definitions.getPacks().map(p=>String(p.id));
-    const pack=await invoke('import_content_pack',{archiveB64,archiveFilename,enableRulesetId,availablePackIds});
+    const pack=await invoke('import_content_pack',{archiveB64,archiveFilename,enableRulesetId,availablePackIds,expectedSha256:payload.expectedSha256||null});
     applyImportedPack(pack);
     return json(res,200,{ok:true,pack:{id:importedPackId(pack),name:importedPackName(pack),version:importedPackVersion(pack),counts:pack.counts||{},warnings:pack.warnings||[],archiveSha256:pack.archiveSha256||null,enabled:packEnabledInRuleset(importedPackId(pack),enableRulesetId)},activeRulesetId:getActiveRuleset(),counts:definitions.getCounts(getActiveRuleset())});
   }

@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-ptu-tactical-lan"
+version = "0.1.0"
+edition = "2021"
+links = "tauri-plugin-ptu-tactical-lan"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

@@ -98,9 +98,24 @@ function mergeDiceExpression(rolledDamage, flatBonus){
   return `${m[1]}${total>0?`+${total}`:total<0?total:''}`;
 }
 
-function intrinsicDamageBase(move,pokemon,stages){
+export function weightClassDamageKind(move){
+  if(move?.contentPackId!=='ptu-core-1.05' || move.sourceId!=='core') return null;
+  const id=slug(move.id||move.name);
+  if(['heat-crash','heavy-slam'].includes(id)) return 'difference';
+  if(['grass-knot','low-kick'].includes(id)) return 'target';
+  return null;
+}
+
+function intrinsicDamageBase(move,pokemon,stages,{userWeightClass,targetWeightClass}){
   const id=slug(move.id||move.name);
   const core=move.contentPackId==='ptu-core-1.05'&&move.sourceId==='core';
+  if(Number.isInteger(targetWeightClass) && targetWeightClass>0){
+    const weightKind=weightClassDamageKind(move);
+    if(weightKind==='target') return 2*targetWeightClass;
+    if(weightKind==='difference' && Number.isInteger(userWeightClass) && userWeightClass>0){
+      return Number(move.damageBase)+2*Math.max(0,userWeightClass-targetWeightClass);
+    }
+  }
   const loyalty=Number(pokemon.loyalty);
   if(core&&pokemon.loyalty!=null&&Number.isInteger(loyalty)&&loyalty>=0&&loyalty<=6){
     if(id==='return')return 3+loyalty;
@@ -116,13 +131,13 @@ function intrinsicDamageBase(move,pokemon,stages){
   return move.damageBase==null?null:Number(move.damageBase);
 }
 
-export function resolveMoveDamage({pokemon={},moveDefinition=null,speciesTypes=[],getDamageBase=null,heldItemEffect=null,abilities=null,fromAnchor=false}={}){
+export function resolveMoveDamage({pokemon={},moveDefinition=null,speciesTypes=[],getDamageBase=null,heldItemEffect=null,abilities=null,fromAnchor=false,userWeightClass=null,targetWeightClass=null}={}){
   const move=moveDefinition||{};
   const moveClass=String(move.class||move.damageClass||move.raw?.class||'').trim().toLowerCase();
   const damaging=moveClass==='physical'||moveClass==='special';
   if(!damaging || typeof getDamageBase!=='function') return null;
   const modifiers=getPokemonModifierSummary(pokemon,{heldItemEffect,abilities});
-  const baseDb=intrinsicDamageBase(move,pokemon,modifiers.combatStages);
+  const baseDb=intrinsicDamageBase(move,pokemon,modifiers.combatStages,{userWeightClass,targetWeightClass});
   if(!Number.isFinite(baseDb)||baseDb<1)return null;
   const moveType=String(move.type||'').trim().toLowerCase();
   const types=(Array.isArray(speciesTypes)?speciesTypes:[]).map(t=>String(t||'').trim().toLowerCase());

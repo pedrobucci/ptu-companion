@@ -14,7 +14,7 @@ for(const path of ['../static-preview/app.js','../../PTU_Companion_Android_Tauri
   const writes=[],storage=new Map();
   const context={
     state:{trainer:{name:'Test',title:'Trainer',level:1,money:123,gmGrants:[{id:'grant',label:'Test grant'}]},ui:{screen:'dashboard',gmOverride:false},inventory:[],rosters:[],pokemon:[]},
-    window:{PTU_ANDROID_BUILD:path.includes('Android')},nav:[],STORAGE_KEY:'test',persistenceMode:'sqlite',saveQueue:Promise.resolve(),location:{protocol:'http:'},
+    window:{PTU_ANDROID_BUILD:path.includes('Android')},nav:[],STORAGE_KEY:'test',persistenceMode:'sqlite',npcDraftSaving:false,saveQueue:Promise.resolve(),location:{protocol:'http:'},
     localStorage:{setItem:(key,value)=>storage.set(key,value)},
     fetch:async(url,options)=>{writes.push(JSON.parse(options.body).state);return {ok:true,json:async()=>({savedAt:'test'})};},
     trainer:()=>context.state.trainer,activePokemon:()=>[],personPortrait:()=>'',heading:()=>'',section:(_title,body)=>body,
@@ -22,7 +22,9 @@ for(const path of ['../static-preview/app.js','../../PTU_Companion_Android_Tauri
     styledConfirm:async()=>context.confirmed,
   };
   vm.createContext(context);
-  vm.runInContext(['esc','itemIconHtml','dashboard','shell','persist','toggleGmOverride','removeGmGrant'].map(extract).join('\n'),context);
+  const functions=['esc','itemIconHtml','dashboard','shell','persist','toggleGmOverride','removeGmGrant'];
+  if(context.window.PTU_ANDROID_BUILD) functions.push('gmOverrideStatus','gmOverrideEnabled');
+  vm.runInContext(functions.map(extract).join('\n'),context);
   context.commit=()=>context.persist();
   for(const icon of ['https://example.invalid/item.png','data:image/png;base64,AAAA','◆','<script>alert(1)</script>']){
     context.state.inventory=[{id:'custom',name:'Custom item',icon,qty:2}];
@@ -36,6 +38,19 @@ for(const path of ['../static-preview/app.js','../../PTU_Companion_Android_Tauri
       assert.ok(!html.includes('<script>'),'Icons cannot inject markup');
     }
     assert.equal(context.state.inventory[0].icon,icon,'Rendering preserves item data');
+  }
+  if(context.window.PTU_ANDROID_BUILD){
+    context.state.ui.gmOverride=true;
+    assert.doesNotMatch(context.shell(''),/GM (ON|OFF)/,'Player shell does not expose GM Override');
+    assert.equal(context.gmOverrideEnabled(),false,'Android ignores legacy GM Override');
+    context.toggleGmOverride();
+    context.confirmed=true;
+    await context.removeGmGrant('grant');
+    await context.saveQueue;
+    assert.equal(context.state.ui.gmOverride,true,'Legacy preference remains available in saves');
+    assert.equal(context.state.trainer.gmGrants.length,1,'Existing GM grants are preserved on Android');
+    assert.equal(writes.length,0,'Disabled GM actions must not write a save');
+    continue;
   }
   assert.match(context.shell(''),/GM OFF/,'GM disabled is explicit on every screen');
   await context.removeGmGrant('grant');
