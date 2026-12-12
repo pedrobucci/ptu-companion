@@ -45,20 +45,66 @@ const pack={manifest:{id:'stage2-backup-fixture',name:'Backup fixture',version:'
   assert.match(missingPack,/missing Content Pack.*stage2-backup-fixture/i,'missing profile dependency should reject restore');
   assert.equal(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"),originalStore,'missing referenced pack must leave every profile untouched');
   assert.equal(await evaluate('window.__backupPackImports()'),0,'missing pack should fail before native installation');
+  const conflict=await evaluate(`(async()=>{
+    const confirm=window.styledConfirm;
+    const fetchPackList=window.fetch;
+    window.styledConfirm=async()=>true;
+    window.fetch=(url,options)=>url==="/api/content-packs"
+      ? Promise.resolve(new Response(JSON.stringify({packs:[{id:"stage2-backup-fixture",version:"1.2.3",archive_sha256:"b".repeat(64)}]})))
+      : fetchPackList(url,options);
+    try{
+      await importAndroidBackupFile({text:async()=>${JSON.stringify(JSON.stringify(backup))}});
+      return window.__toastCaptured;
+    }finally{window.fetch=fetchPackList;window.styledConfirm=confirm;}
+  })()`);
+  assert.match(conflict,/Installed Content Pack .* differs from this backup/);
+  assert.equal(await evaluate("window.__backupPackImports()"),0,"conflicting installed pack must never be overwritten");
+  assert.equal(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"),originalStore);
   const rejectedBackup=structuredClone(backup);rejectedBackup.contentPackArchives[0].sha256='b'.repeat(64);
-  const rejected=await evaluate(`(async()=>{const confirm=window.styledConfirm;window.styledConfirm=async()=>true;window.__toastCaptured=null;try{await importAndroidBackupFile({text:async()=>${JSON.stringify(JSON.stringify(rejectedBackup))}});return window.__toastCaptured||''}finally{window.styledConfirm=confirm}})()`);
+  const storeWithPendingEdit=structuredClone(backup.store);
+  storeWithPendingEdit.states[setup.active].trainer.notes='Edit saved during confirmation';
+  const rejected=await evaluate(`(async()=>{const confirm=window.styledConfirm;window.styledConfirm=async()=>{saveQueue=saveQueue.then(()=>new Promise(resolve=>setTimeout(()=>{localStorage.setItem("ptu-companion-android-store-v1",${JSON.stringify(JSON.stringify(storeWithPendingEdit))});resolve()},25)));return true};window.__toastCaptured=null;try{await importAndroidBackupFile({text:async()=>${JSON.stringify(JSON.stringify(rejectedBackup))}});return window.__toastCaptured||''}finally{window.styledConfirm=confirm}})()`);
   assert.match(rejected,/sha-256.*does not match/i,'wrong pack hash should reject restore');
-  assert.equal(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"),originalStore,'invalid pack hash must leave every profile untouched');
+  assert.equal(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"),JSON.stringify(storeWithPendingEdit),'invalid pack must preserve edits saved during confirmation');
   assert.equal(await evaluate('window.__backupPackImports()'),0,'native layer must reject wrong hash before installing the pack');
   await evaluate(`(async()=>{const id=${JSON.stringify(setup.active)};const r=await fetch('/api/profiles/'+encodeURIComponent(id),{method:'DELETE'});if(!r.ok)throw Error('fixture mutation failed')})()`);
   await evaluate("localStorage.setItem('ptu-mobile-shell-v1:orphan-fixture',JSON.stringify({shortcuts:['combat']}))");
   const afterDelete=JSON.parse(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"));
   assert.equal(Object.keys(afterDelete.states).length,1,'mutation should remove one profile before restore');
+  const readStorage = `JSON.stringify(Object.entries(localStorage).filter(([key])=>
+    ["ptu-companion-android-store-v1","ptu-companion-functional-v14"].includes(key)||key.startsWith("ptu-mobile-shell-v1:")
+  ).sort(([a],[b])=>a.localeCompare(b)))`;
+  const beforePartialWrite = await evaluate(readStorage);
+  const failedWrite = await evaluate(`(async()=>{
+    const confirm=window.styledConfirm;
+    const setItem=Storage.prototype.setItem;
+    const payload=${JSON.stringify(JSON.stringify(backup))};
+    let interrupted=false;
+    window.styledConfirm=async()=>true;
+    Storage.prototype.setItem=function(key,value){
+      if(!interrupted && key.startsWith("ptu-mobile-shell-v1:")){
+        const current=JSON.parse(this.getItem("ptu-companion-android-store-v1"));
+        interrupted=Object.keys(current.states).length===2;
+        throw new DOMException("Synthetic quota failure","QuotaExceededError");
+      }
+      return setItem.call(this,key,value);
+    };
+    try{
+      await importAndroidBackupFile({text:async()=>payload});
+      return {interrupted,toast:window.__toastCaptured};
+    }finally{
+      window.styledConfirm=confirm;
+      Storage.prototype.setItem=setItem;
+    }
+  })()`);
+  assert.equal(failedWrite.interrupted,true,"failure must occur after the new profiles have been written");
+  assert.match(failedWrite.toast,/restore failed.*quota failure/i);
+  assert.equal(await evaluate(readStorage),beforePartialWrite,"rollback must restore profiles, active cache, and preferences");
   const restoreResult=await evaluate(`(async()=>{const confirm=window.styledConfirm;const timer=window.setTimeout;window.styledConfirm=async()=>true;window.setTimeout=(fn,ms,...args)=>ms===0?0:timer(fn,ms,...args);try{await importAndroidBackupFile({text:async()=>${JSON.stringify(JSON.stringify(backup))}});return window.__toastCaptured||''}finally{window.styledConfirm=confirm;window.setTimeout=timer}})()`);
   assert.match(restoreResult,/Full backup restored/i);
   const restored=JSON.parse(await evaluate("localStorage.getItem('ptu-companion-android-store-v1')"));
   assert.equal(JSON.stringify(restored),originalStore,'all profiles and revisions restored byte-for-byte');
-  assert.equal(await evaluate('window.__backupPackImports()'),1,'validated pack should install exactly once');
+  assert.equal(await evaluate('window.__backupPackImports()'),2,'validated pack is installed on each restore attempt');
   const restoredPrefs=await evaluate(`JSON.stringify(Object.fromEntries(${JSON.stringify(setup.ids)}.map(id=>[id,JSON.parse(localStorage.getItem('ptu-mobile-shell-v1:'+id))])))`);
   assert.deepEqual(JSON.parse(restoredPrefs),backup.preferences);
   assert.equal(await evaluate("localStorage.getItem('ptu-mobile-shell-v1:orphan-fixture')"),null,'orphan profile preferences should not survive full replacement');

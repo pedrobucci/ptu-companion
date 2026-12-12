@@ -412,7 +412,7 @@ function hydrateInventoryItem(item,rulesetId){
     ...canonical,
     id:item.id||canonical.id,
     qty:Number(item.qty||0),
-    mechanics:item.mechanics||canonical.mechanics||null,
+    mechanics:(item.definitionId?canonical.mechanics:null)||item.mechanics||canonical.mechanics||null,
     config:item.config||{},
     custom:false
   };
@@ -829,7 +829,7 @@ async function handleApi(req,res,url){
     return json(res,200,{ok:true,desktopSession});
   }
   if(req.method==='GET' && url.pathname==='/api/health'){
-    return json(res,200,{ok:true,version:'2.2.0-beta.68',persistence:'android-local',database:'app-data/content-packs + WebView local storage',schemaVersion:5,definitions:{database:'embedded mobile bundle + installed .ptucp overlays',activeRuleset:getActiveRuleset()}});
+    return json(res,200,{ok:true,version:'2.2.0-beta.70',persistence:'android-local',database:'app-data/content-packs + WebView local storage',schemaVersion:5,definitions:{database:'embedded mobile bundle + installed .ptucp overlays',activeRuleset:getActiveRuleset()}});
   }
   if(req.method==='GET' && url.pathname==='/api/rulesets'){
     const activeRulesetId=getActiveRuleset();
