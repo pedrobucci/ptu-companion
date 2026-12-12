@@ -110,7 +110,7 @@ function pushModifier(model,{target,value,source,kind='add',note=null,contextual
 
 function addSkillBonus(model,skill,value,source,{cap=null,contextual=false,note=null}={}){
   const name=skillName(skill); if(!name)return;
-  const rec=model.skills[name]; rec.flatBonus+=num(value); rec.sources.push({source:slimSource(source),value:num(value),type:'check_bonus',contextual,note});
+  const rec=model.skills[name]; rec.flatBonus+=num(value); rec.sources.push({source:slimSource(source),value:num(value),type:'check_bonus',contextual,note,cap});
   if(cap!=null) rec.bonusCap=Math.min(rec.bonusCap??Infinity,num(cap));
   pushModifier(model,{target:`skill.${name}`,value,source,note,contextual,cap});
 }
@@ -390,6 +390,8 @@ function applyGenericEquipmentMechanics(model,mechanics={},source,ctx){
   const effectRange=num(mechanics.effectRangeBonus);if(effectRange){model.effectRangeBonus+=effectRange;pushModifier(model,{target:'combat.effect_range',value:effectRange,source});}
   for(const [key,value] of Object.entries(mechanics.defaultCombatStages||{})){const stat=statKey(key);if(stat)model.defaultCombatStages[stat]=num(value);}
   const dynamic=mechanics.defaultCombatStageFromConfig;if(dynamic?.field){const stat=statKey(source?.selections?.[dynamic.field]);if(stat)model.defaultCombatStages[stat]=num(dynamic.value);else model.unresolvedChoices.push({source:slimSource(source),type:'equipment_config',message:`${source.name} requires a selected Stat.`});}
+  const rules=mechanics.trainerRules;
+  if(rules)model.equipmentRules.push({...rules,id:source.id,name:source.name});
   for(const entry of mechanics.skillBonuses||[]){const skill=configValue(source,entry.skill);if(skill)addSkillBonus(model,skill,num(entry.value),source,{cap:entry.cap??null,note:entry.note||`${source.name} equipment bonus.`});else model.unresolvedChoices.push({source:slimSource(source),type:'equipment_config',message:`${source.name} requires a Skill selection.`});}
   for(const entry of mechanics.statBonuses||[]){const stat=statKey(configValue(source,entry.stat));if(stat)addStat(model,stat,num(entry.value),source,{afterCombatStages:!!entry.afterCombatStages,note:entry.note||`${source.name} equipment bonus.`});else model.unresolvedChoices.push({source:slimSource(source),type:'equipment_config',message:`${source.name} requires a Stat selection.`});}
   for(const entry of mechanics.itemEffects||mechanics.effects||[]){
@@ -433,7 +435,7 @@ function applyWeaponEquipment(model,{slot,value,mechanics,source,ctx}){
     hands:num(mechanics.hands)||1,range:mechanics.range||'Melee',minimumRange:mechanics.minimumRange==null?null:num(mechanics.minimumRange),
     acModifier:num(mechanics.acModifier),dbModifier:num(mechanics.dbModifier),qualification,tags:mechanics.tags||[],metal:!!mechanics.metal,
     arcane,damageClass:mechanics.damageClass||(arcane?'Special':'Physical'),reachForWeaponAttacks:mechanics.reachForWeaponAttacks??null,
-    shield:mechanics.shield||null
+    shield:mechanics.shield||null, struggleType:mechanics.struggleType||null
   };
   model.weapons.push(weapon);
   const effectParts=[`${weapon.quality} ${weapon.weaponClassLabel} weapon`,`${weapon.damageClass} Weapon Attacks`,weapon.hands===2?'Two-Handed':null].filter(Boolean);
@@ -465,7 +467,10 @@ function applyEquipment(model,trainer,ctx){
     if((trainer.details?.boundEntities||[]).some(e=>e.kind==='weapon'&&e.active!==false&&e.equipmentSlot===slot&&e.itemId===id&&(e.distance>0||e.heldByOther)))continue;
     const def=id?resolveDefinition(ctx.getDefinition,ctx.rulesetId,'items',id):null;
     const definitionMechanics=def?.raw?.mechanics&&typeof def.raw.mechanics==='object'?def.raw.mechanics:null;
-    const embedded=typeof value==='object'?(value.mechanics||value.weapon||definitionMechanics):definitionMechanics;
+    const savedMechanics=typeof value==='object'?(value.mechanics||value.weapon):null;
+    // Linked gear follows the active definition after a pack update. Custom gear
+    // without a catalog link still uses the mechanics saved on the item.
+    const embedded=(value?.definitionId?definitionMechanics:null)||savedMechanics||definitionMechanics;
 
     if(embedded?.kind==='weapon'||embedded?.weaponClass){
       const source={
@@ -575,13 +580,76 @@ function deriveCapabilities(model){
     longJump:Math.floor(acro/2),
     throwingRange:4+ath
   };
+  const movementMultiplier=model.equipmentRules.reduce((factor,rule)=>factor*(rule.baseMovementMultiplier??1),1);
   base.swim=Math.floor(base.overland/2);
+  for(const key of ['overland','swim']){
+    const before=base[key];
+    base[key]=Math.floor(before*movementMultiplier);
+    if(base[key]!==before){
+      const rule=model.equipmentRules.find(entry=>entry.baseMovementMultiplier!=null);
+      model.capabilitySources[key]||=[];
+      model.capabilitySources[key].push({source:{kind:'equipment',id:rule.id,name:rule.name},value:base[key]-before,contextual:false,note:'Adjusts base movement before other bonuses.'});
+    }
+  }
+  model.baseCapabilities=base;
   for(const k of Object.keys(base)) model.capabilities[k]=Math.max(0,num(base[k])+num(model.capabilityBonuses[k]));
+}
+
+function applyEquipmentSkillRules(model){
+  const bestItemBonuses={};
+  for(const rule of model.equipmentRules){
+    for(const [skill,value] of Object.entries(rule.bestItemSkillBonus||{})){
+      const candidate={value:num(value),source:{kind:'equipment',id:rule.id,name:rule.name}};
+      if(candidate.value>0 && candidate.value>(bestItemBonuses[skill]?.value||0)){
+        bestItemBonuses[skill]=candidate;
+      }
+    }
+    for(const [skill,value] of Object.entries(rule.uncappedSkillBonus||{})){
+      const rec=model.skills[skill];
+      if(rec)rec.uncappedEquipmentBonus=(rec.uncappedEquipmentBonus||0)+value;
+    }
+  }
+  for(const [skill,helmetBonus] of Object.entries(bestItemBonuses)){
+    const rec=model.skills[skill];
+    if(!rec)continue;
+    const isItemBonus=entry=>['equipment','weapon'].includes(entry.source.kind)&&entry.value>0;
+    const otherBonuses=rec.sources.filter(entry=>entry.type==='check_bonus'&&isItemBonus(entry));
+    rec.flatBonus-=otherBonuses.reduce((sum,entry)=>sum+entry.value,0);
+    rec.sources=rec.sources.filter(entry=>!otherBonuses.includes(entry));
+    const keptCaps=rec.sources.filter(entry=>entry.cap!=null).map(entry=>num(entry.cap));
+    rec.bonusCap=keptCaps.length?Math.min(...keptCaps):null;
+    let winner=helmetBonus;
+    for(const entry of otherBonuses){
+      const value=entry.cap==null?entry.value:Math.min(entry.value,num(entry.cap));
+      if(value>winner.value)winner={value,source:entry.source};
+    }
+    const target='skill.'+skill;
+    model.modifiers=model.modifiers.filter(entry=>entry.target!==target||!isItemBonus(entry));
+    const note='Only the highest equipment bonus applies.';
+    rec.sources.push({...winner,type:'check_bonus',contextual:false,note,cap:null});
+    pushModifier(model,{target,...winner,note});
+    rec.bestEquipmentBonus=winner.value;
+  }
+}
+
+function boostedMoveDefinition(def, rules){
+  const rule=rules.find(entry=>String(entry.frequencyBoostType||'').trim().toLowerCase()===String(def.type||'').trim().toLowerCase()&&entry.frequencyBoostType);
+  if(!rule)return def;
+  const rawFrequency=def.raw?.frequency;
+  const frequency=String(def.frequency||rawFrequency?.raw||'').trim();
+  const limited=/^(Scene|Daily)(?:\s*[x×]\s*(\d+))?(.*)$/i.exec(frequency);
+  const eot=/^(?:EOT|Every Other Turn)(?=$|\s*[–—-])/i.exec(frequency);
+  if(!eot&&!limited)return def;
+  const uses=limited?Number(limited[2]||1)+1:null;
+  const scope=eot?'at_will':limited[1].toLowerCase();
+  const boosted=eot?'At-Will'+frequency.slice(eot[0].length):limited[1]+' x'+uses+limited[3];
+  return {...def,frequency:boosted,frequencySource:rule.name,raw:{...def.raw,frequency:{...rawFrequency,raw:boosted,scope,uses}}};
 }
 
 function finalizeSkills(model){
   for(const rec of Object.values(model.skills)){
     if(rec.bonusCap!=null&&Number.isFinite(rec.bonusCap))rec.flatBonus=Math.min(rec.flatBonus,rec.bonusCap);
+    rec.flatBonus+=(rec.bestEquipmentBonus||0)+(rec.uncappedEquipmentBonus||0);
     rec.rank=clamp(Math.trunc(rec.rank),1,8); rec.dice=`${rec.rank}d6`; rec.expression=addFlatToRoll(rec.dice,rec.flatBonus);
   }
 }
@@ -618,6 +686,7 @@ function resolveStruggleAttack(model,trainer,getDamageBase){
   const breakdown=[{label:'Base Struggle',value:`${combatRank>=5?'Expert Combat · ':''}DB ${db}, AC ${ac}`}];
   let qualificationSkill='Combat',qualificationRank=combatRank,qualificationSource='Base Struggle rules';
   if(primary){
+    type=primary.struggleType||type;
     const melee=String(primary.weaponClass||'').includes('melee');
     if(primary.arcane){qualificationSkill='Occult Education';qualificationRank=model.skills['Occult Education']?.rank||2;qualificationSource='Arcane Weapon rules';category='Special';statKeyUsed='spAttack';}
     else if(melee&&primary.qualification?.source==='Apparition'){qualificationSkill=primary.qualification.skill;qualificationRank=primary.qualification.rank;qualificationSource='Apparition';}
@@ -678,6 +747,7 @@ function resolveTrainerModel({trainer,rulesetId,getDefinition,getDamageBase,stat
     capabilities:{power:0,overland:0,swim:0,highJump:0,longJump:0,throwingRange:0},capabilityBonuses:{},capabilitySources:{},
     modifiers:[],contextualEffects:[],unresolvedChoices:[],resources:[],abilities:[],grantedCapabilities:[],equipment:[],weapons:[],sourceSummaryRaw:[],
     defaultCombatStages:{attack:0,defense:0,spAttack:0,spDefense:0,speed:0},evasionBonus:0,evasionFixed:{physical:0,special:0,speed:0},derivedBonuses:{maxHp:0,maxAp:0},damageReduction:0,damageReductionByClass:{physical:0,special:0},damageRollBonus:0,damageBaseBonus:0,accuracyBonus:0,equipmentCombatStageBonuses:{attack:0,defense:0,spAttack:0,spDefense:0,speed:0,accuracy:0,evasion:0},saveCheckBonus:0,saveCheckBonusVolatile:0,effectRangeBonus:0,initiativeBonus:0,skillAdvantages:[],
+    equipmentRules:[], equipmentTypes:[],
     stabTypes:new Set(),flags:{traveler:false,initiativeSkill:null,twistedPower:false,adaptability:false},_moveMap:new Map()
   };
   const ctx={rulesetId,getDefinition,getDamageBase};
@@ -732,7 +802,14 @@ function resolveTrainerModel({trainer,rulesetId,getDefinition,getDamageBase,stat
     addSkillBonus(model,'Stealth',Math.floor(rank/2),source,{note:'Half the higher Rank of Intimidate or Occult Education; always active while the Feature is recorded.'});
   }
 
+  applyEquipmentSkillRules(model);
   finalizeSkills(model);
+  for(const rule of model.equipmentRules){
+    for(const stunt of rule.skillStunts||[]){
+      const skill=model.skills[stunt.skill];
+      if(skill)(skill.stunts||=[]).push({activity:stunt.activity,expression:skill.rank>1?addFlatToRoll((skill.rank-1)+'d6',skill.flatBonus+6):String(skill.flatBonus+6),source:rule.name});
+    }
+  }
   deriveCapabilities(model);
   const capabilityKey=name=>({highJump:'High Jump',longJump:'Long Jump',throwingRange:'Throwing Range'}[name]||name);
   const baseCapabilities=Object.entries(model.capabilities).map(([name,value])=>({name:capabilityKey(name),value}));
@@ -744,6 +821,18 @@ function resolveTrainerModel({trainer,rulesetId,getDefinition,getDamageBase,stat
     const target={"high-jump":'highJump',"long-jump":'longJump',"throwing-range":'throwingRange'}[effect.targetId]||effect.targetId;
     model.capabilities[target]=effect.operation==='add'?num(model.capabilities[target])+effect.value:Math.max(num(model.capabilities[target]),effect.value);
     model.capabilitySources[target]||=[];model.capabilitySources[target].push({source,value:effect.after-effect.before,contextual:false});
+  }
+
+  for(const rule of model.equipmentRules){
+    if(rule.levitateFromOverland){
+      const value=model.capabilities.overland*rule.levitateFromOverland;
+      model.capabilities.levitate=value;
+      grantEntity(model,{entityKind:'capability',entityName:'Levitate',source:{kind:'equipment',id:rule.id,name:rule.name}});
+    }
+    if(rule.sceneType && details.equipmentSceneUses?.[rule.id]){
+      model.equipmentTypes.push(rule.sceneType);
+      model.stabTypes.add(rule.sceneType.toLowerCase());
+    }
   }
 
   const afflictions=new Set((Array.isArray(details.statusAfflictions)?details.statusAfflictions:[]).map(row=>typeof row==='string'?row:row.name));
@@ -781,7 +870,7 @@ function resolveTrainerModel({trainer,rulesetId,getDefinition,getDamageBase,stat
     model.derived.physicalEvasion=0;model.derived.specialEvasion=0;model.derived.speedEvasion=0;
   }
   model.struggleAttack=resolveStruggleAttack(model,t,getDamageBase);
-  model.moves=[...model._moveMap.values()].map(move=>{const unavailable=move.sources.length&&move.sources.every(s=>s.metadata?.unavailableReason);return {...move,unavailableReason:unavailable?move.sources[0].metadata.unavailableReason:null,resolvedDamage:unavailable?null:resolveMoveDamageForTrainer(model,move,t,getDamageBase)};}).sort((a,b)=>a.name.localeCompare(b.name));
+  model.moves=[...model._moveMap.values()].map(move=>{const unavailable=move.sources.length&&move.sources.every(s=>s.metadata?.unavailableReason);return {...move,definition:boostedMoveDefinition(move.definition,model.equipmentRules),unavailableReason:unavailable?move.sources[0].metadata.unavailableReason:null,resolvedDamage:unavailable?null:resolveMoveDamageForTrainer(model,move,t,getDamageBase)};}).sort((a,b)=>a.name.localeCompare(b.name));
   model.stabTypes=[...model.stabTypes];
   model.sourceSummary=sources.map(s=>({kind:s.kind,id:s.id,name:s.name,recordIndex:s.recordIndex,sourceId:s.definition?.sourceId||null,effect:s.effect,tags:s.tags,selections:s.selections,bound:s.bound,boundTargetIds:s.boundTargetIds,binding:s.binding,automation:s.definition?.semanticAutomation||null,rankedLimit:rankedLimit(s.tags)}));
   delete model.sourceSummaryRaw;

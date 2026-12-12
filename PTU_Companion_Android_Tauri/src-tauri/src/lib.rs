@@ -278,6 +278,23 @@ fn load_content_packs(app: tauri::AppHandle) -> Result<Vec<InstalledPack>, Strin
     Ok(packs)
 }
 
+fn pack_archive_filename(pack_id: &str, version: &str, sha256: Option<&str>) -> String {
+    let id = safe_component(pack_id);
+    match sha256.filter(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit())) {
+        Some(hash) => format!("{id}__{hash}.ptucp"),
+        None => format!("{id}__{}.ptucp", safe_component(version)),
+    }
+}
+
+fn write_pack_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+    let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
+    let result = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, path));
+    if result.is_err() { let _ = fs::remove_file(&temp); }
+    result.map_err(|error| format!("Could not save Content Pack file {}: {error}", path.display()))
+}
+
 #[tauri::command]
 fn import_content_pack(
     app: tauri::AppHandle,
@@ -304,12 +321,11 @@ fn import_content_pack(
         }
     }
     let metadata = serde_json::to_vec_pretty(&pack).map_err(|e| format!("Could not serialize installed content pack: {e}"))?;
-    let tmp = dir.join(format!("{pack_id}.json.tmp"));
-    fs::write(&tmp, metadata).map_err(|e| format!("Could not persist content pack metadata: {e}"))?;
-    fs::rename(&tmp, &metadata_path).map_err(|e| format!("Could not activate content pack metadata: {e}"))?;
     let version = pack.manifest.get("version").and_then(Value::as_str).unwrap_or("unknown");
-    let archive_path = dir.join(format!("{pack_id}__{}.ptucp", safe_component(version)));
-    fs::write(archive_path, &bytes).map_err(|e| format!("Could not retain imported .ptucp archive: {e}"))?;
+    let archive_path = dir.join(pack_archive_filename(&pack_id, version, Some(&pack.archive_sha256)));
+    // Keep the previous archive readable until activation of the new metadata.
+    write_pack_file(&archive_path, &bytes)?;
+    write_pack_file(&metadata_path, &metadata)?;
     Ok(pack)
 }
 
@@ -365,8 +381,12 @@ fn export_content_pack_archives(app: tauri::AppHandle) -> Result<Vec<PackArchive
         let pack_id = pack.manifest.get("id").and_then(Value::as_str).unwrap_or("");
         if !valid_id(pack_id) { return Err("Installed Content Pack has an invalid id.".into()); }
         let version = pack.manifest.get("version").and_then(Value::as_str).unwrap_or("0.0.0");
-        let filename = format!("{}__{}.ptucp", safe_component(pack_id), safe_component(version));
-        let path = dir.join(&filename);
+        let mut filename = pack_archive_filename(pack_id, version, Some(&pack.archive_sha256));
+        let mut path = dir.join(&filename);
+        if !path.exists() {
+            filename = pack_archive_filename(pack_id, version, None);
+            path = dir.join(&filename);
+        }
         let bytes = fs::read(&path).map_err(|e| format!("Could not read installed Content Pack archive {filename}: {e}"))?;
         if bytes.len() > MAX_ARCHIVE_BYTES { return Err(format!("Installed Content Pack archive {filename} exceeds the export limit.")); }
         total_bytes = total_bytes.saturating_add(bytes.len());

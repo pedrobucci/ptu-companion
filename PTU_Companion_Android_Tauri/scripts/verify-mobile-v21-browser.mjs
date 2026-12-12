@@ -64,6 +64,18 @@ try {
   assert.equal(await evaluate("document.querySelector('#modal-root').textContent.includes('GM Override')"),false,'Android settings must not offer GM Override');
   assert.equal(await evaluate("document.documentElement.dataset.fieldAppearance"),'light');
   assert.ok(await evaluate("document.querySelector('.modal-close').getBoundingClientRect().width >= 48"));
+  await key("Escape");
+  await evaluate("document.getElementById('mobile-nav-all').focus()");
+  await click("#mobile-nav-all");
+  await click('#mobile-sheet [data-module-label="settings"]');
+  assert.equal(await evaluate("document.activeElement.className"),"modal-close");
+  assert.equal(await evaluate("document.querySelector('.pokedex-shell').inert"),true);
+  await call("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Tab",code:"Tab",modifiers:8,windowsVirtualKeyCode:9});
+  await call("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",modifiers:8,windowsVirtualKeyCode:9});
+  assert.equal(await evaluate("document.activeElement.closest('#modal-root')!==null && document.activeElement.className!=='modal-close'"),true);
+  await key("Escape");
+  assert.equal(await evaluate("document.activeElement.id"),"mobile-nav-all");
+  assert.equal(await evaluate("document.querySelector('.pokedex-shell').inert"),false);
   await evaluate("closeModal();route('trainer')");
   await until(async()=>await evaluate("state.ui.screen==='trainer'"));
   assert.equal(await evaluate("document.querySelector('.trainer-page button[onclick=\"toggleGmOverride()\"]')"),null,'Android Trainer page must not offer GM Override');
@@ -236,6 +248,26 @@ try {
     await writeFile(join(captures,'android-trainer-levelup-320-text-160.png'),Buffer.from(data,'base64'));
   }
   await evaluate("document.documentElement.style.fontSize='100%';route('dashboard')");
+  await call("Emulation.setDeviceMetricsOverride",{width:320,height:700,deviceScaleFactor:1,mobile:true});
+  await evaluate("document.documentElement.style.fontSize='160%'");
+  for(const open of ["openGlobalActions()","openSaveTools()","openContentPackManager()"]){
+    await evaluate(open);
+    await until(()=>evaluate("!!document.querySelector('#modal-root [role=dialog]')"));
+    const bounds=await evaluate(`(()=>{
+      const card=document.querySelector("#modal-root [role=dialog]");
+      const content=card.querySelector(".modal-content");
+      const close=card.querySelector(".modal-close").getBoundingClientRect();
+      const rect=card.getBoundingClientRect();
+      content.scrollTop=content.scrollHeight;
+      return {fits:rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight,
+        contentFits:content.scrollWidth<=content.clientWidth+1,
+        closeFits:close.left>=0&&close.right<=innerWidth&&close.top>=0&&close.bottom<=innerHeight,
+        reachesEnd:content.scrollTop+content.clientHeight+1>=content.scrollHeight};
+    })()`);
+    assert.deepEqual(bounds,{fits:true,contentFits:true,closeFits:true,reachesEnd:true},open+" at 320 px and 160% text");
+    await click("#modal-root .modal-close");
+  }
+  await evaluate("document.documentElement.style.fontSize='100%'");
   const viewports = [320,360,390,412,600].map(width=>({width,height:900,landscape:false}));
   viewports.push({width:900,height:412,landscape:true});
   const screens = [
