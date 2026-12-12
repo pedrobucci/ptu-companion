@@ -88,7 +88,7 @@ for(const path of ['static-preview/app.js','../PTU_Companion_Android_Tauri/www/a
   const linkedSkills=runInNewContext(`(()=>{${typeSkillMap[0]}; return TYPE_LINKED_SKILLS})()`);
   assert.equal(JSON.stringify(linkedSkills.dark),JSON.stringify(['Guile','Stealth']),`${path} offers the Core Dark Type skill choices`);
   assert.ok(app.includes('values.typeLinkedSkill=linked.typeLinkedSkill'),`${path} persists the selected Type-Linked Skill`);
-  assert.ok(app.includes('trainerDefinitionSelections(kind,def,rankNumber,item.selections||{})'),`${path} preserves Type Ace selection while editing`);
+  assert.match(app,/trainerDefinitionSelections\(kind,def,rankNumber,item\.selections\|\|\{\}(?:\)|,arr\.filter\()/,`${path} preserves Type Ace selection while editing`);
   assert.ok(app.includes('pokemonCombatBoundFeatureRollFields(data,row)'),`${path} asks for conditions before applying contextual modifiers`);
   assert.ok(app.includes('Bound Accuracy ${boundAccuracyBonus>0?\'+\':\'\'}${boundAccuracyBonus}'),`${path} records applied Accuracy modifiers`);
   assert.ok(app.includes('Bound Features ${damage.boundBonus>0?\'+\':\'\'}${damage.boundBonus}'),`${path} includes Bound damage modifiers in the combat log`);
