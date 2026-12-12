@@ -37,6 +37,6 @@ for(const app of ['PTU_Companion_Windows_Source/static-preview/app.js','PTU_Comp
   const source=readFileSync(path.join(root,app),'utf8');
   assert.match(source,/pokecenterApplyRecovery/);assert.match(source,/pokecenterSelectRoster/);assert.match(source,/previewPokecenterRecovery/);assert.match(source,/Confirm and recover/);assert.match(source,/Pokecenter/);
 }
-const android=readFileSync(path.join(root,'PTU_Companion_Android_Tauri/www/app.js'),'utf8');assert.match(android,/route\('pokecenter'\)/);
+const android=readFileSync(path.join(root,'PTU_Companion_Android_Tauri/www/app.js'),'utf8');assert.match(android,/\['pokecenter','[^']+','Pokecenter'\]/,'Android All menu must expose Pokecenter');
 assert.equal(readFileSync(path.join(root,'PTU_Companion_Windows_Source/static-preview/pokecenter-engine.js'),'utf8'),readFileSync(path.join(root,'PTU_Companion_Android_Tauri/www/pokecenter-engine.js'),'utf8'));
 console.log('Issue #89 Pokecenter recovery checks passed (charges, active roster, all-at-once recovery, Afflictions, persistence and UI parity).');
