@@ -46,7 +46,12 @@ try{
   assert.equal(unequipped.stats.effective.attack,10,`${name}: unequip removes point modifier`);assert.equal(unequipped.derived.accuracyBonus,0);assert.equal(unequipped.damageRollBonus,0);
   directTrainer.push(model);
  }
- assert.deepEqual(directTrainer[0],directTrainer[1],'Windows and Android Trainer engines should resolve equipment identically');
+ const [windowsTrainer,androidTrainer]=directTrainer;
+ const {baseCapabilities,equipmentRules,equipmentTypes,...androidShared}=androidTrainer;
+ assert.equal(baseCapabilities.overland,windowsTrainer.capabilities.overland);
+ assert.deepEqual(equipmentRules,[]);
+ assert.deepEqual(equipmentTypes,[]);
+ assert.deepEqual(windowsTrainer,androidShared,'Windows and Android should resolve existing equipment effects identically');
  const heldResolvers=[resolveHeldWindows,resolveHeldAndroid],summaries=[];
  for(let i=0;i<heldResolvers.length;i++){
   const effect=heldResolvers[i]({itemDefinition:customDefinition,pokemon,config:{}});assert(effect,`Held Item effect ${i}`);
